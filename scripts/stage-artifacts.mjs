@@ -30,6 +30,7 @@ function archiveApp(source, zip) {
     const binary = 'Contents/MacOS/lifedesk';
     accessSync(join(restored, binary), constants.X_OK);
     execFileSync('lipo', ['-verify_arch', 'arm64', join(restored, binary)]);
+    execFileSync('codesign', ['--verify', '--strict', restored]);
     for (const file of [binary, 'Contents/Info.plist', 'Contents/Resources/icon.icns']) {
       if (sha256(join(source, file)) !== sha256(join(restored, file))) {
         throw new Error(`Restored app differs at ${file}`);

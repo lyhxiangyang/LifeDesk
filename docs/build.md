@@ -65,7 +65,7 @@ pnpm 工作区包含 `apps/*` 和 `packages/*`。Nx 目标定义在 `apps/deskto
 
 打包任务在 GitHub 托管的临时运行器上核对提交、平台和产物摘要，再在 `RUNNER_TEMP` 的新目录中检查安装。日志记录系统、文件字节数和窗口探测结果。检查失败会阻止该平台上传。本机只运行模拟测试 `node --test scripts/verify-install.test.mjs`。
 
-- Windows 先检查已有安装、注册项和 [WebView2 版本](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)。缺少运行时就停止。[Tauri 默认的 NSIS 外壳](https://v2.tauri.app/reference/config/#installertarget)为 x86 Unicode。脚本按当前用户静默安装到中文路径，不请求提权。核对 x64 主程序与构建文件一致，检查其主窗口响应。退出后仅卸载本次安装，再逐字节检查安装目录外预置的虚构笔记。
+- Windows 先检查已有安装、注册项和 [WebView2 版本](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)。缺少运行时就停止。[Tauri 默认的 NSIS 外壳](https://v2.tauri.app/reference/config/#installertarget)为 x86 Unicode。脚本按当前用户静默安装到中文路径，不请求提权。[Tauri 打包时](https://github.com/tauri-apps/tauri/blob/tauri-cli-v2.13.1/crates/tauri-bundler/src/bundle.rs#L37-L95)会把主程序的包类型标记从 `UNK` 改成 `NSS`，随后还原构建文件。脚本核对 NSIS 的源文件路径，在内存中重现这三字节变化，启动前和卸载前均逐字节比对 x64 主程序。检查主窗口响应并退出后，仅卸载本次安装，再检查安装目录外预置的虚构笔记是否原样保留。
 - macOS 只读挂载 DMG，复制应用到临时目录，核对签名、arm64 和 ZIP 还原后的文件内容。启动副本，按 PID 检查屏幕上的窗口尺寸，随后结束进程并卸载镜像。
 
 检查不覆盖界面内容、输入法、真实笔记读写、升级回退或公证。Windows 使用运行器现有权限，标准用户环境仍需单独验证。

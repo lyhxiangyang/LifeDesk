@@ -5,3 +5,5 @@ pnpm-lock.yaml
 **/coverage/
 .nx/
 artifacts/
+# Byte-exact Markdown round-trip fixtures
+crates/search/tests/fixtures/

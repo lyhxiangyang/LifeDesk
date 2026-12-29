@@ -28,7 +28,7 @@
         "commands": [
           "pnpm --dir packages/editor test",
           "pnpm --dir apps/desktop exec vitest run",
-          "node --test scripts/package.test.mjs",
+          "node --test scripts/package.test.mjs scripts/release.test.mjs",
           "cargo test --workspace --locked"
         ]
       }

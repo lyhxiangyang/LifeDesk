@@ -4,12 +4,20 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import sample from '../apps/desktop/tests/native-journey/fixture.json' with { type: 'json' };
-import { mode, validate, verifyChatFiles, verifyDisk, verifyLedger } from './native-journey.mjs';
+import {
+  mode,
+  validate,
+  verifyChatFiles,
+  verifyDisk,
+  verifyLedger,
+  verifySchedule,
+} from './native-journey.mjs';
 
 const write = {
   phase: 'write',
   passed: [
     'home',
+    'chat-return',
     'search',
     'rich',
     'source',
@@ -18,6 +26,9 @@ const write = {
     'project',
     'guard',
     'plan',
+    'calendar-guard',
+    'calendar',
+    'note-return',
     'retain',
   ],
   timing: 'layout',
@@ -26,7 +37,7 @@ const write = {
 };
 const restart = {
   phase: 'restart',
-  passed: ['conversation', 'markdown', 'schedule', 'recover'],
+  passed: ['conversation', 'markdown', 'schedule', 'calendar-restart', 'recover'],
   timing: 'layout',
   visibility: 'hidden',
   times: [],
@@ -126,13 +137,14 @@ test('a single completed receipt must belong to the chosen conclusion and file',
 });
 
 test('the two processes must complete the right steps and destroy their windows', () => {
-  validate(write, 'write', false, '2');
+  validate(write, 'write', false, '3');
   validate(restart, 'restart', false, '1');
   assert.throws(() => validate(write, 'restart', false, '1'));
   assert.throws(() => validate(write, 'write', false, '1'));
+  assert.throws(() => validate(write, 'write', false, '2'));
   assert.throws(() => validate(restart, 'restart', false, '0'));
   assert.throws(() =>
-    validate({ ...write, passed: write.passed.with(-1, 'guard') }, 'write', false, '2'),
+    validate({ ...write, passed: write.passed.with(-1, 'guard') }, 'write', false, '3'),
   );
   assert.throws(() =>
     validate({ ...restart, passed: restart.passed.slice(0, -1) }, 'restart', false, '1'),
@@ -146,10 +158,10 @@ test('P95 is diagnostic and needs 100 valid samples in the requested mode', () =
     visibility: 'visible',
     times: Array(100).fill(8).fill(120, 0, 6),
   };
-  assert.equal(validate(report, 'write', true, '2'), 120);
-  assert.equal(validate({ ...report, times: report.times.with(0, 8) }, 'write', true, '2'), 8);
-  assert.throws(() => validate(write, 'write', true, '2'));
-  assert.throws(() => validate({ ...report, visibility: 'hidden' }, 'write', true, '2'));
+  assert.equal(validate(report, 'write', true, '3'), 120);
+  assert.equal(validate({ ...report, times: report.times.with(0, 8) }, 'write', true, '3'), 8);
+  assert.throws(() => validate(write, 'write', true, '3'));
+  assert.throws(() => validate({ ...report, visibility: 'hidden' }, 'write', true, '3'));
   for (const times of [
     report.times.slice(1),
     report.times.with(0, null),
@@ -157,8 +169,24 @@ test('P95 is diagnostic and needs 100 valid samples in the requested mode', () =
     report.times.with(2, Infinity),
     Array(100).fill(0),
   ]) {
-    assert.throws(() => validate({ ...report, times }, 'write', true, '2'));
+    assert.throws(() => validate({ ...report, times }, 'write', true, '3'));
   }
+});
+
+test('the selected day, retained event and unrelated project plan must survive', () => {
+  const date = '2026-12-28';
+  const projects = [{ id: 'a', title: sample.project }];
+  const completedAt = '2026-12-29T00:00:00.000Z';
+  const plan = { title: sample.plan, projectId: 'a', date: '', completedAt };
+  const event = { title: sample.revised, projectId: null, date, completedAt };
+  const check = (...plans) => verifySchedule({ projects, plans }, date);
+  check(event, plan);
+  assert.throws(() => check(plan, { ...event, date: '2026-12-29' }));
+  assert.throws(() => check(plan, { ...event, title: sample.event }));
+  assert.throws(() => check(plan, { ...event, completedAt: null }));
+  assert.throws(() => check(plan, event, { ...event, title: sample.otherEvent }));
+  assert.throws(() => check({ ...plan, completedAt: null }, event));
+  assert.throws(() => check({ ...plan, date }, event));
 });
 
 test('closing keeps the other edit off disk until explicit recovery', (t) => {

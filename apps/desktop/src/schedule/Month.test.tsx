@@ -281,6 +281,87 @@ it('preserves an in-progress calendar draft when hidden and releases its guard o
   expect(write).not.toHaveBeenCalled();
 });
 
+it('fits the preview to the month viewport without truncating the selected day list', async () => {
+  const day = '2026-12-03';
+  disk.plans.push(
+    ...Array.from({ length: 12 }, (_, i) => ({
+      ...makePlan(null, null, day),
+      title: '画册第 ' + (i + 1) + ' 页',
+    })),
+  );
+  const width = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1192);
+  const height = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(844);
+  let measure: () => void;
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        measure = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const resize = async (w: number, h: number) => {
+    width.mockReturnValue(w);
+    height.mockReturnValue(h);
+    await act(async () => measure());
+  };
+  await mount();
+  await click('按日期');
+  const busy = cell(day);
+  const preview = () => busy.querySelectorAll('[role=checkbox]');
+  expect(preview()).toHaveLength(12);
+  button('编辑「画册第 9 页」', busy).focus();
+  await resize(1192, 664);
+  expect(preview()).toHaveLength(8);
+  expect(document.activeElement).toBe(button('查看 2026-12-03 的日程'));
+  await click('还有 4 项', busy);
+  await resize(1024, 664);
+  expect(get('[role=grid]').hidden).toBe(true);
+  expect(details().querySelectorAll('[role=checkbox]')).toHaveLength(12);
+  await click('编辑「画册第 12 页」', details());
+  expect(get<HTMLInputElement>('dialog ' + title).value).toBe('画册第 12 页');
+  await click('取消');
+  await resize(0, 0);
+  expect(preview()).toHaveLength(8);
+  await resize(1024, 844);
+  await key('Escape');
+  expect(get('[role=grid]').hidden).toBe(false);
+  expect(preview()).toHaveLength(12);
+  expect(document.activeElement).toBe(button('查看 2026-12-03 的日程'));
+  expect(write).not.toHaveBeenCalled();
+});
+
+it('defaults to fifteen before measurement and excludes the weekday row at the height boundary', async () => {
+  vi.stubGlobal('ResizeObserver', undefined);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1024);
+  const height = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(0);
+  const day = '2026-12-03';
+  disk.plans.push(
+    ...Array.from({ length: 19 }, (_, i) => ({
+      ...makePlan(null, null, day),
+      title: '归档照片 ' + i,
+    })),
+  );
+  await mount();
+  await click('按日期');
+  expect(button('还有 4 项', cell(day))).toBeDefined();
+  for (const [available, limit] of [
+    [680, 8],
+    [681, 15],
+    [632, 8],
+    [812, 15],
+  ]) {
+    height.mockReturnValue(available + 32);
+    await act(async () => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(cell(day).querySelectorAll('[role=checkbox]')).toHaveLength(limit);
+    expect(button('还有 ' + (19 - limit) + ' 项', cell(day))).toBeDefined();
+  }
+});
+
 it('uses the calendar container width and offers every action below a compact month', async () => {
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
   const day = '2026-12-04';

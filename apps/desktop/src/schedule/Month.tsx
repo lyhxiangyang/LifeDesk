@@ -27,7 +27,7 @@ import plus from './icons/plus.svg';
 import styles from './month.module.css';
 
 const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-const limit = 15;
+const weekdayHeight = 32;
 
 interface MonthProps extends ViewProps {
   day: string;
@@ -132,7 +132,10 @@ export function Month({
   const backButton = useRef<HTMLButtonElement>(null);
   const dayAdd = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const resizeFallback = useRef<HTMLButtonElement | null>(null);
   const [layout, setLayout] = useState<'wide' | 'medium' | 'compact'>('wide');
+  const [height, setHeight] = useState<'tall' | 'regular' | 'short'>('tall');
+  const limit = height === 'short' ? 8 : 15;
   const [expanded, setExpanded] = useState<string | null>(null);
   const compact = layout === 'compact';
   const details = !compact && expanded === day;
@@ -155,16 +158,39 @@ export function Month({
 
   useLayoutEffect(() => {
     const element = area.current!;
+    const viewport = body.current!;
     function resize() {
       const width = element.clientWidth;
-      if (width) setLayout(width < 840 ? 'compact' : width < 1120 ? 'medium' : 'wide');
+      const available = viewport.clientHeight - weekdayHeight;
+      const active = document.activeElement;
+      resizeFallback.current =
+        active && viewport.contains(active)
+          ? (active.closest('[data-day]')?.querySelector('button') ?? selected.current)
+          : null;
+      if (width > 0) setLayout(width < 840 ? 'compact' : width < 1120 ? 'medium' : 'wide');
+      // Keep the last measured density while hidden. A new, unmeasured grid shows all 15.
+      if (available > 0) {
+        // The tall spacing needs 312px for twelve entries plus four 112px weeks.
+        setHeight(available <= 680 ? 'short' : available < 760 ? 'regular' : 'tall');
+      }
     }
     resize();
-    if (typeof ResizeObserver === 'undefined') return;
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', resize);
+      return () => window.removeEventListener('resize', resize);
+    }
     const observer = new ResizeObserver(resize);
-    observer.observe(element);
+    observer.observe(viewport);
     return () => observer.disconnect();
-  }, []);
+  }, [toolbar, unscheduled]);
+
+  useLayoutEffect(() => {
+    // An overflow link or the focused ninth entry can disappear at a breakpoint.
+    if (document.activeElement === document.body && !area.current?.closest('[inert],[hidden]')) {
+      resizeFallback.current?.focus();
+    }
+    resizeFallback.current = null;
+  }, [height, layout]);
 
   const focus = useRef<'day' | 'details' | 'trigger' | null>(null);
   const lastDay = useRef(day);
@@ -361,7 +387,8 @@ export function Month({
           aria-label={title}
           className={styles.grid}
           hidden={details && layout === 'medium'}
-          style={{ '--weeks': weeks.length } as CSSProperties}
+          data-height={height}
+          style={{ '--weekday-height': weekdayHeight + 'px' } as CSSProperties}
         >
           <div role="row" className={styles.weekdays}>
             {weekdays.map((name) => (

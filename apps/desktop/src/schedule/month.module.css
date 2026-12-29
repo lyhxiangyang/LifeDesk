@@ -79,14 +79,35 @@
 .body,
 .grid {
   flex: 1;
-  display: flex;
   min-height: 0;
 }
+.body {
+  display: flex;
+}
 .grid {
-  flex-direction: column;
+  --week-min: 112px;
+  --cell-top: 8px;
+  --cell-bottom: 23px;
+  --first-gap: 8px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--weekday-height);
+  /* A busy week keeps its intrinsic minimum. The others share the remaining height. */
+  grid-auto-rows: 1fr;
   overflow: auto;
   overscroll-behavior: contain;
-  scroll-padding-top: 32px;
+  scroll-padding-top: var(--weekday-height);
+}
+.grid[data-height='regular'],
+.grid[data-height='short'] {
+  --week-min: 96px;
+  --cell-top: 6px;
+  --cell-bottom: 16px;
+  --first-gap: 2px;
+}
+.grid[data-height='short'] {
+  --cell-bottom: 21px;
+  --first-gap: 6px;
 }
 .grid[hidden] {
   display: none;
@@ -101,7 +122,7 @@
   top: 0;
   z-index: 2;
   flex: none;
-  height: 32px;
+  height: var(--weekday-height);
   align-items: center;
   background: #faf9f6;
   color: #626865;
@@ -111,8 +132,6 @@
   text-align: center;
 }
 .week {
-  flex: 1 0 auto;
-  min-height: clamp(96px, calc((100% - 32px) / var(--weeks)), 156px);
   border-bottom: 1px solid var(--line);
 }
 .week > div + div {
@@ -121,7 +140,8 @@
 .cell {
   position: relative;
   isolation: isolate;
-  padding: 6px 8px 8px;
+  min-height: calc(var(--week-min) - 1px);
+  padding: var(--cell-top) 8px var(--cell-bottom);
 }
 .cell[data-outside] {
   background: #faf9f5;
@@ -162,7 +182,7 @@
 .lunar,
 .add img {
   position: absolute;
-  top: 6px;
+  top: var(--cell-top);
   right: 8px;
   height: 22px;
   line-height: 22px;
@@ -203,10 +223,13 @@
   gap: 2px;
 }
 .cell .entry {
-  height: 20px;
+  height: 19px;
   margin-top: 2px;
   font-size: 12px;
   border-radius: 4px;
+}
+.cell .lunar + .entry {
+  margin-top: var(--first-gap);
 }
 .cell .entry:is(:hover, :focus-within) {
   background: #f3f5f4;
@@ -260,11 +283,12 @@
 }
 .cell .more {
   position: relative;
+  display: flex;
   min-height: 22px;
   padding: 0 4px;
   color: var(--teal);
   font-size: 12px;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 .daily {
   flex: 0 0 360px;
@@ -333,13 +357,17 @@
   scroll-padding-top: 52px;
 }
 .month[data-layout='compact'] .grid {
+  display: flex;
+  flex-direction: column;
   flex: none;
   overflow: visible;
 }
 .month[data-layout='compact'] .week {
+  flex: 1 0 auto;
   min-height: clamp(38px, 7vh, 56px);
 }
 .month[data-layout='compact'] .cell {
+  min-height: 0;
   padding: 0;
 }
 .month[data-layout='compact'] .date {

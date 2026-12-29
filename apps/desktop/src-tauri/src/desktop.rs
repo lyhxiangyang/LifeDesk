@@ -255,7 +255,13 @@ impl Desktop {
             }
             Command::SaveNote { request } => {
                 let _writes = self.writes()?;
-                let note = vault.save_note(request)?;
+                let vault_id = request.vault_id.clone();
+                let note_id = request.note_id.clone();
+                let note = vault.save_note(request).inspect_err(|issue| {
+                    if issue.code == "conflict" {
+                        self.index.conflicted(&vault_id, &note_id);
+                    }
+                })?;
                 self.index
                     .changed(&note.info.vault_id, std::slice::from_ref(&note.info.id));
                 json(note)
@@ -360,7 +366,17 @@ impl Desktop {
                     return json(batch);
                 }
                 let mut changed: HashMap<&str, Vec<String>> = HashMap::new();
-                for item in batch.items.iter().filter(|item| item.status == "completed") {
+                for item in &batch.items {
+                    if item.status != "completed" {
+                        // A failed update can reveal an external edit. Never publish
+                        // its proposed path or treat a failed creation as a binding.
+                        if item.before_version.is_some()
+                            && item.error.as_ref().is_some_and(|e| e.code == "conflict")
+                        {
+                            self.index.conflicted(&item.vault_id, &item.note_id);
+                        }
+                        continue;
+                    }
                     if let Some(paths) = writes.paths.get_mut(&item.vault_id) {
                         paths.insert(item.path.clone(), item.note_id.clone());
                     }

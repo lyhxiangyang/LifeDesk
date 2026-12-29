@@ -16,15 +16,34 @@ pub struct SearchIndex {
     pub(crate) db: Connection,
 }
 
+/// Lightweight metadata for comparing a scan with one vault's indexed notes.
+#[derive(Debug, PartialEq, Eq)]
+pub struct IndexedNote {
+    pub doc_id: String,
+    pub path: String,
+    pub revision: String,
+}
+
 impl SearchIndex {
     /// Open a dedicated index file. Reject other SQLite files and unknown
     /// versions without resetting them. For recovery build a new file and
     /// let the host switch over after verifying it.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
+        // Resolve the selected directory first (including macOS temp directory
+        // aliases), but never follow a link in place of the database itself.
+        let path = path.as_ref();
+        let path = match (path.parent(), path.file_name()) {
+            (Some(dir), Some(name)) if !dir.as_os_str().is_empty() => dir
+                .canonicalize()
+                .map_err(|_| Error::InvalidIndex)?
+                .join(name),
+            _ => path.to_owned(),
+        };
         let mut db = Connection::open_with_flags(
             path,
             OpenFlags::SQLITE_OPEN_CREATE
                 | OpenFlags::SQLITE_OPEN_READ_WRITE
+                | OpenFlags::SQLITE_OPEN_NOFOLLOW
                 | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )?;
         db.pragma_update(None, "foreign_keys", true)?;
@@ -49,9 +68,58 @@ impl SearchIndex {
     /// Replace all derived state for one document in a transaction. Revisions
     /// are opaque. The caller serializes updates in live snapshot order.
     pub fn upsert(&mut self, document: &Document) -> Result<()> {
+        self.apply(&document.vault_id, &[], std::slice::from_ref(document))
+    }
+
+    pub fn inventory(&self, vault_id: &str) -> Result<Vec<IndexedNote>> {
+        let mut stmt = self.db.prepare_cached(
+            "SELECT doc_id,path,revision FROM search_docs WHERE vault_id=?1 ORDER BY doc_id",
+        )?;
+        let rows = stmt.query_map([vault_id], |row| {
+            Ok(IndexedNote {
+                doc_id: row.get(0)?,
+                path: row.get(1)?,
+                revision: row.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub fn document_count(&self) -> Result<usize> {
+        Ok(self
+            .db
+            .query_row("SELECT count(*) FROM search_docs", [], |r| r.get(0))?)
+    }
+
+    pub fn check_integrity(&self) -> Result<()> {
+        let result: String = self
+            .db
+            .pragma_query_value(None, "quick_check", |r| r.get(0))?;
+        if result != "ok" {
+            return Err(Error::InvalidIndex);
+        }
+        Ok(())
+    }
+
+    /// Apply a bounded chunk without disturbing other documents. Delete old
+    /// rows first so a path can be reassigned within this transaction.
+    pub fn apply(&mut self, vault_id: &str, removed: &[String], docs: &[Document]) -> Result<()> {
+        if docs.iter().any(|doc| doc.vault_id != vault_id) {
+            return Err(Error::WrongVault);
+        }
+        if removed.is_empty() && docs.is_empty() {
+            return Ok(());
+        }
         let tx = self.db.transaction()?;
-        tx.execute(DELETE_DOC, params![document.vault_id, document.doc_id])?;
-        insert(&tx, document)?;
+        {
+            let mut delete = tx.prepare_cached(DELETE_DOC)?;
+            for id in removed.iter().chain(docs.iter().map(|doc| &doc.doc_id)) {
+                delete.execute([vault_id, id])?;
+            }
+        }
+        for doc in docs {
+            insert(&tx, doc)?;
+        }
         tx.commit()?;
         Ok(())
     }

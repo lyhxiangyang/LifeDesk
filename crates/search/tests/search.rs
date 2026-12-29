@@ -24,6 +24,45 @@ fn search(db: &SearchIndex, query: &str) -> Vec<SearchHit> {
     db.search(&SearchQuery::new(query, ["a"])).unwrap()
 }
 
+#[test]
+fn chunks_are_atomic_and_scoped_including_removal_and_path_reuse() {
+    let (_dir, mut db) = index(&[
+        doc("a", "one", "正文.md", "原文"),
+        doc("a", "two", "其他.md", "保留"),
+        doc("b", "one", "正文.md", "另一库"),
+    ]);
+    let before = db.inventory("a").unwrap();
+    let replacements = [
+        doc("a", "new", "正文.md", "更新"),
+        doc("a", "bad", "../x", "失败"),
+    ];
+    assert!(matches!(
+        db.apply("a", &["one".into()], &replacements),
+        Err(Error::InvalidDocument)
+    ));
+    assert!(matches!(
+        db.apply("b", &["one".into()], &replacements[..1]),
+        Err(Error::WrongVault)
+    ));
+    assert_eq!(db.inventory("a").unwrap(), before);
+    assert_eq!(search(&db, "原文").len(), 1);
+    db.apply("a", &["one".into()], &replacements[..1]).unwrap();
+    assert!(search(&db, "原文").is_empty());
+    assert_eq!(
+        db.inventory("a").unwrap()[0],
+        IndexedNote {
+            doc_id: "new".into(),
+            path: "正文.md".into(),
+            revision: "r1".into(),
+        }
+    );
+    assert_eq!(db.document_count().unwrap(), 3);
+    db.apply("a", &["new".into(), "two".into()], &[]).unwrap();
+    assert_eq!(db.document_count().unwrap(), 1);
+    assert_eq!(db.inventory("b").unwrap()[0].doc_id, "one");
+    db.check_integrity().unwrap();
+}
+
 fn slice(text: &str, range: TextRange) -> &str {
     assert_eq!(
         text[..range.start].encode_utf16().count(),

@@ -3,5 +3,5 @@
   "identifier": "main",
   "description": "Local desktop window. Native dialogs are handled by Rust.",
   "windows": ["main"],
-  "permissions": []
+  "permissions": ["local-desktop"]
 }

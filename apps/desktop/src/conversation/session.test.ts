@@ -6,6 +6,7 @@ import { Composer } from './Composer';
 import { Feedback } from './Conversation';
 import { Header, Overview, Sidebar, Welcome } from './Navigation';
 import { LocalNote } from './LocalNote';
+import { Popover } from './Overlays';
 import { Transcript } from './Transcript';
 import type { View } from './ui';
 import type {
@@ -207,6 +208,63 @@ function screen(host: Host, session: ChatSession, compact = false): View {
     library: vi.fn(),
   };
 }
+
+describe('service destinations', () => {
+  it('distinguishes namesakes before sending, in citations and at append confirmation without storing labels', async () => {
+    const f = fixture();
+    const first = { ...a, name: '样本' };
+    const second = { ...b, name: '样本' };
+    f.settings.services = [first, second];
+    const c = await f.boot();
+    edit(c, '怎么泡茶？');
+    const view = screen(f.host, c);
+    const header = renderToStaticMarkup(createElement(Header, { view }));
+    const input = renderToStaticMarkup(
+      createElement(Composer, { view: screen(f.host, c, true), centered: false }),
+    );
+    expect(header).toContain('样本 · example.invalid/a');
+    expect(input).toContain('对话服务 · 样本 · example.invalid/a');
+    const scope = renderToStaticMarkup(createElement(Popover, { view, overlay: 'scope' }));
+    expect(scope).toContain(first.endpoint);
+    expect(scope).toContain(second.endpoint);
+    expect(f.send).not.toHaveBeenCalled();
+    await c.send(c.id);
+    const reply = screen(f.host, c, true);
+    const transcript = renderToStaticMarkup(createElement(Transcript, { view: reply }));
+    expect(transcript).toContain('已提供给 样本 · example.invalid/a');
+    expect(transcript).toContain(
+      '请 样本 · 账户 sample · 模型 text · ' + second.endpoint + ' 追加回答',
+    );
+    const append = { turn: last(c), service: second };
+    const confirmation = renderToStaticMarkup(
+      createElement(Popover, { view: reply, overlay: { append } }),
+    );
+    expect(confirmation).toContain(second.endpoint);
+    expect(confirmation).not.toContain(first.endpoint);
+    expect(f.send).toHaveBeenCalledOnce();
+    await c.send(c.id, append);
+    await flushConversations(f.api);
+    expect(f.send.mock.calls.map(([req]) => req.serviceId)).toEqual(['a', 'b']);
+    expect(last(c).serviceName).toBe('样本');
+    expect(JSON.stringify([f.send.mock.calls, ...f.entries.values()])).not.toContain(
+      'example.invalid',
+    );
+  });
+
+  it('does not attach a replacement service to an older answer', async () => {
+    const f = fixture();
+    const c = await f.boot();
+    await ask(c);
+    f.settings.services = [
+      { ...a, name: '新服务', recipientId: 'new', endpoint: 'https://other.invalid/x' },
+    ];
+    f.settings.revision = 'next';
+    await c.refreshSettings();
+    const html = renderToStaticMarkup(createElement(Transcript, { view: screen(f.host, c) }));
+    expect(html).toContain('已提供给 ' + a.name);
+    expect(html).not.toMatch(/已提供给 新服务|other\.invalid/);
+  });
+});
 
 describe('home and local notes', () => {
   it('shows one central vault action pair, one sidebar pair and one nearby service action', async () => {

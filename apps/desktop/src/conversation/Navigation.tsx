@@ -1,3 +1,4 @@
+import { serviceLabel } from '../assistant/labels';
 import { selectedIds, serviceFor } from './context';
 import { running } from './session';
 import { history } from './presentation';
@@ -160,14 +161,15 @@ export function Header({ view }: { view: View }) {
     home,
   } = view;
   const service = serviceFor(settings, current, host);
+  const services = settings?.services ?? [];
   const ids = selectedIds(current, host);
   const serviceEntry = service && (
     <Button
       className={s.service}
-      title={[service.name, service.model, service.account].join(' · ')}
+      title={serviceLabel(service, services, true)}
       onClick={() => host.openSettings('services')}
     >
-      <span className={s.ellipsis}>{service.name}</span>
+      <span className={s.ellipsis}>{serviceLabel(service, services)}</span>
       <Icon name="down" />
     </Button>
   );

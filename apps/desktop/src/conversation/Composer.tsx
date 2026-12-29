@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react';
+import { serviceLabel } from '../assistant/labels';
 import { MemoryReferences } from '../organize/MemoryReferences';
 import { outdated, serviceFor } from './context';
 import { scopeLabel, submits } from './presentation';
@@ -30,6 +31,10 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
   const busy = running(current);
   const stale = outdated(current, host);
   const service = serviceFor(settings, current, host);
+  const services = settings?.services ?? [];
+  const destination = service && serviceLabel(service, services);
+  const details = service && serviceLabel(service, services, true);
+  const namesake = service && destination !== service.name;
   const single = 'note' in host;
   const local = !single && !service && !!host.vaults.length && (!!settings || settingsFailed);
   const canRecord = home && !!settings?.services.length;
@@ -105,6 +110,15 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
         )
       )}
       <div className={centered ? s.centerBox : s.compose}>
+        {namesake && (
+          <Button
+            className={s.destination}
+            title={details ?? undefined}
+            onClick={() => host.openSettings('services')}
+          >
+            对话服务 · {destination}
+          </Button>
+        )}
         {!single && current.references.length > 0 && (
           <div className={s.references} inert={busy}>
             <MemoryReferences
@@ -181,13 +195,13 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
               </Button>
             </>
           )}
-          {compact && !single && service && (
+          {compact && !single && service && !namesake && (
             <Button
               className={s.model}
-              title={service.name + ' · ' + service.model}
+              title={details ?? undefined}
               onClick={() => host.openSettings('services')}
             >
-              <span className={s.ellipsis}>{service.name}</span>
+              <span className={s.ellipsis}>{destination}</span>
             </Button>
           )}
           {!home && !compact && service && <small className={s.sendHint}>发送仅存对话</small>}
@@ -231,7 +245,9 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
               aria-label="发送"
               aria-describedby={unavailable && !stale ? explanation : undefined}
               className={s.send}
-              title="发送，Shift + Enter 换行"
+              title={
+                details ? '发送给 ' + details + '，Shift + Enter 换行' : '发送，Shift + Enter 换行'
+              }
               disabled={!canSend}
               onClick={send}
             >

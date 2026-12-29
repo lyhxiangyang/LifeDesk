@@ -63,7 +63,17 @@ export function Answer({ host, turn, select }: { host: Host; turn: Turn; select:
   );
 }
 
-export function Sources({ host, turn, select }: { host: Host; turn: Turn; select: Select }) {
+export function Sources({
+  host,
+  turn,
+  select,
+  receiver,
+}: {
+  host: Host;
+  turn: Turn;
+  select: Select;
+  receiver: string;
+}) {
   const [expanded, setExpanded] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const groups = sourceGroups(turn);
@@ -84,7 +94,7 @@ export function Sources({ host, turn, select }: { host: Host; turn: Turn; select
           <Button
             className={s.sourceTitle}
             disabled={!note}
-            title={label}
+            title={number ? label + ' · 已提供给 ' + receiver : label}
             onClick={() => {
               if (note) host.openNote(note);
             }}
@@ -146,10 +156,12 @@ export function Sources({ host, turn, select }: { host: Host; turn: Turn; select
 export function SourcePreview({
   host,
   part,
+  receiver,
   close,
 }: {
   host: Host;
   part: Fragment;
+  receiver: string;
   close(): void;
 }) {
   const { source, number } = part;
@@ -199,6 +211,7 @@ export function SourcePreview({
         <span>
           {number ? '[' + number + '] ' : '仅本机命中 · '}
           {label}
+          {number ? ' · 已提供给 ' + receiver : ''}
         </span>
         {note && <Button onClick={() => host.openNote(note)}>打开笔记</Button>}
         <Button aria-label="收起原文片段" onClick={close}>

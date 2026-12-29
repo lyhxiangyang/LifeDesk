@@ -699,6 +699,18 @@
   border: 1px solid var(--ld-chat-line);
   background: white;
   min-height: 31px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.destination {
+  display: block;
+  text-align: left;
+  color: var(--ld-chat-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  max-height: 12vh;
+  overflow: auto;
 }
 .copy {
   width: 30px;
@@ -1064,6 +1076,17 @@
   margin-left: auto;
   color: var(--ld-chat-muted);
   font-size: 12px;
+}
+.vaultOption {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 9px;
+  padding: 6px 0;
+}
+.vaultOption small {
+  grid-column: 2;
+  margin-left: 0;
+  overflow-wrap: anywhere;
 }
 .option input {
   accent-color: var(--ld-chat-accent);

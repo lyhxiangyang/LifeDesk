@@ -1,4 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { serviceLabel } from '../assistant/labels';
 import { appendOptions, serviceFor } from './context';
 import { Overview, Welcome } from './Navigation';
 import { running } from './session';
@@ -90,6 +91,15 @@ function Message({ turn, view }: { turn: Turn; view: View }) {
   const complete = turn.state === 'complete';
   const advice = /(建议|推荐|方案|做法|思路|如何改进|怎么设计)/.test(turn.question.text);
   const choices = appendOptions(current, host, settings, turn);
+  const services = settings?.services ?? [];
+  // An edited or deleted recipient must never be attributed an older answer.
+  const origin = services.find(
+    (item) =>
+      item.id === turn.serviceId &&
+      item.recipientId === turn.recipientId &&
+      item.name === turn.serviceName,
+  );
+  const sourceLabel = origin ? serviceLabel(origin, services) : turn.serviceName;
   const [selected, setSelected] = useState<Fragment | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   function select(part: Fragment, button: HTMLButtonElement) {
@@ -112,7 +122,7 @@ function Message({ turn, view }: { turn: Turn; view: View }) {
     <article className={s.turn}>
       {turn.appendTo ? (
         <div className={s.appendTitle}>
-          {turn.serviceName} 追加回答 · {turn.question.text}
+          {sourceLabel} 追加回答 · {turn.question.text}
         </div>
       ) : (
         <div className={s.question}>{turn.question.text}</div>
@@ -125,12 +135,12 @@ function Message({ turn, view }: { turn: Turn; view: View }) {
         )}
         {turn.state === 'running' ? (
           <div role="status" className={s.muted}>
-            {turn.serviceName} · 正在回答…
+            {sourceLabel} · 正在回答…
           </div>
         ) : (
           turn.answer.text && (
             <div className={s.muted}>
-              {turn.serviceName} ·{' '}
+              {sourceLabel} ·{' '}
               {complete ? (!turn.used.length || advice ? 'AI 建议' : 'AI 回答') : '已中断'}
             </div>
           )
@@ -145,7 +155,7 @@ function Message({ turn, view }: { turn: Turn; view: View }) {
             )}
             <div className={s.sourceLine}>
               <div className={s.sourceList}>
-                <Sources host={host} turn={turn} select={select} />
+                <Sources host={host} turn={turn} select={select} receiver={sourceLabel} />
               </div>
               <Button aria-label="复制回答" className={s.copy} onClick={() => void copy()}>
                 <Icon name="copy" />
@@ -156,6 +166,7 @@ function Message({ turn, view }: { turn: Turn; view: View }) {
                 key={selected.number ?? 'local-' + turn.local.indexOf(selected.source)}
                 host={host}
                 part={selected}
+                receiver={sourceLabel}
                 close={() => {
                   setSelected(null);
                   trigger.current?.focus();
@@ -171,7 +182,7 @@ function Message({ turn, view }: { turn: Turn; view: View }) {
                     disabled={running(current)}
                     onClick={() => view.show({ append: { turn, service } })}
                   >
-                    请 {service.name} 追加回答
+                    请 {serviceLabel(service, services, true)} 追加回答
                   </Button>
                 ))}
               </div>

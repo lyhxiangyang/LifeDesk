@@ -29,7 +29,7 @@ function archiveApp(source, zip) {
     const restored = join(temp, 'LifeDesk.app');
     const binary = 'Contents/MacOS/lifedesk';
     accessSync(join(restored, binary), constants.X_OK);
-    execFileSync('lipo', ['-verify_arch', 'arm64', join(restored, binary)]);
+    execFileSync('lipo', [join(restored, binary), '-verify_arch', 'arm64']);
     execFileSync('codesign', ['--verify', '--strict', restored]);
     for (const file of [binary, 'Contents/Info.plist', 'Contents/Resources/icon.icns']) {
       if (sha256(join(source, file)) !== sha256(join(restored, file))) {

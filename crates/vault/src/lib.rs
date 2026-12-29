@@ -1,0 +1,62 @@
+//! Local Markdown storage and a durable, independently recoverable write journal.
+//!
+//! Keep one [Vault] per application data directory and share it between windows.
+//! File operations are synchronous. Run them on a blocking thread. Only the
+//! native folder picker should call [Vault::register_root]. Rebuildable search
+//! indexes have their own database and are not opened by this crate.
+//!
+//! A [Change] contains the entire proposed Markdown body. New notes have no
+//! note ID or base version. Updates require both, plus the registered path.
+//! Declare dependencies using change IDs. A selection must include them all.
+//! After [Vault::confirm], check each [ItemResult]. Files are published one
+//! at a time and a later failure never rolls back another writer's work.
+//! [Vault::open] only reconciles interrupted publications. To proceed with
+//! pending or disputed changes, compare [Vault::recovery_items] with the
+//! current disk state and obtain a new confirmation.
+//!
+//! Paths are root-relative, UTF-8 and slash-separated. Files above 32 MiB or
+//! paths deeper than 64 components are skipped, never truncated. The sole
+//! relative image resolver [Vault::read_note_image] also accepts parent
+//! segments when they remain within the selected root.
+
+mod journal;
+mod library;
+mod model;
+mod paths;
+#[cfg(unix)]
+#[path = "unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "windows.rs"]
+mod platform;
+mod state;
+mod writer;
+
+use std::{
+    collections::HashMap,
+    fs::File,
+    path::PathBuf,
+    sync::{Mutex, MutexGuard},
+};
+
+pub use model::*;
+
+pub struct Vault(Mutex<Store>);
+
+struct Store {
+    db: rusqlite::Connection,
+    previews: HashMap<String, writer::Proposal>,
+    data_dir: PathBuf,
+    _instance: File,
+    #[cfg(test)]
+    fault: Option<tests::Fault>,
+}
+
+impl Vault {
+    fn store(&self) -> VaultResult<MutexGuard<'_, Store>> {
+        self.0.lock().map_err(|_| VaultError::state())
+    }
+}
+
+#[cfg(test)]
+mod tests;

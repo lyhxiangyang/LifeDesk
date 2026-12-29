@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { check, codeOf, explain, fileName } from './common';
-import { type Generated, rankTargets } from './generate';
+import type { Generated } from './generate';
+import { localRecommendations, type Recommendation } from './recommend';
 import { Frame, Pair } from './Frame';
 import { type Decision } from './markdown';
 import { book, changeItem, isAccepted, receiptNote, replaceConclusion, save } from './memory';
@@ -101,22 +102,26 @@ export function ReviewPanel(props: Props) {
     await reload(stored, false);
   }
   function choose(item: Conclusion, targets: Target[]) {
-    void run(() => update(changeItem(memory, { ...item, targets })));
+    void run(() =>
+      update(changeItem(memory, { ...item, targets, candidates: undefined, manualTargets: true })),
+    );
   }
   async function adopt(item: Conclusion) {
-    let targets: Target[] = [];
+    let placement: Recommendation = { targets: [] };
     if (note)
-      targets = [{ noteId: note.info.id, vaultId: note.info.vaultId, path: note.info.path }];
+      placement.targets = [
+        { noteId: note.info.id, vaultId: note.info.vaultId, path: note.info.path },
+      ];
     else if (memory.vaultIds.length) {
       const hits = await api
         .search(item.text, memory.vaultIds, { limit: 12, perDocument: 2 })
         .catch(() => []);
-      targets = rankTargets(
+      placement = await localRecommendations(api)(
         item.text,
         hits.filter((h) => memory.vaultIds.includes(h.vaultId)),
       );
     }
-    await update(changeItem(memory, { ...item, enabled: true, kind: 'adopted', targets }));
+    await update(changeItem(memory, { ...item, enabled: true, kind: 'adopted', ...placement }));
   }
   const plans = useMemo(
     () => review?.files.map((file) => plan(file, choices[file.id] ?? {}, data.full, order)) ?? [],
@@ -351,6 +356,17 @@ export function ReviewPanel(props: Props) {
               <div key={item.id} className={s.card}>
                 <h3>选择写入目标</h3>
                 <div className={s.addition}>{item.text}</div>
+                {!single &&
+                  item.candidates?.map((target) => (
+                    <button
+                      key={JSON.stringify([target.vaultId, target.noteId])}
+                      className={s.location}
+                      onClick={() => choose(item, [target])}
+                    >
+                      选择 {props.vaults.find((v) => v.id === target.vaultId)?.name} / {target.path}
+                      {target.section && ' · ' + target.section}
+                    </button>
+                  ))}
                 {!single && (
                   <TargetPicker {...props} item={item} onChoose={(next) => choose(item, next)} />
                 )}

@@ -59,6 +59,35 @@ test('a precise rule replacement leaves other sentences in its paragraph byte-fo
     original.replace(oldRule, newRule),
   );
 });
+test.each([
+  ['切断电源后必须核验编号。', '切断电源后可以免验编号。', true],
+  ['装箱前扫描批号。', '装箱后扫描批号。', true],
+  ['先封存样品，再核对温度。', '先核对温度，再封存样品。', true],
+  ['验收时限为七天。', '验收时限为三天。', true],
+  ['凭证保存30天。', '凭证保存60天。', true],
+  ['先核对样品和流水。', '样品归还后记录温度。', false],
+  ['登机前核对证件。', '登机后收起证件。', false],
+  ['甲组不得移动设备。', '乙组可以移动设备。', false],
+  ['样品不得拆封。', '样品可以登记。', false],
+  ['样品不得拆封。', '包裹拆封。', false],
+  ['必须核对编号，不能擅自销毁。', '可以核对编号，随后归档。', false],
+  ['样品保存30天。', '样品数量为60件。', false],
+])('requires the same action or subject to infer opposition %#', (old, current, blocked) => {
+  const review = file('# 细则\n\n' + old, current, '细则');
+  const preview = plan(review, {});
+  expect(!!preview.edits[0].conflict).toBe(blocked);
+  if (blocked) {
+    expect(preview.content).toBeUndefined();
+    expect(plan(review, { one: { mode: 'replace' } }).content).toBe('# 细则\n\n' + current);
+  } else expect(preview.content).toContain(current);
+});
+test('a previous conclusion remains explicitly replaceable without a polarity word', () => {
+  const old = '物料送往东库。';
+  const review = file('# 物料\n\n' + old, '物料送往西库。', '物料');
+  review.members[0].item.previous = { text: old, version: '1' };
+  expect(plan(review, {}).edits[0].conflict?.text).toBe(old);
+  expect(plan(review, { one: { mode: 'replace' } }).content).toBe('# 物料\n\n物料送往西库。');
+});
 test('unheaded multi-paragraph text waits for a user-selected position', () => {
   const original = '第一段\n\n第二段\n\n第三段';
   const review = file(original, '新内容');

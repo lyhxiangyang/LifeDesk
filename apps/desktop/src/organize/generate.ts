@@ -7,10 +7,11 @@ import type {
   Settings,
 } from '../assistant';
 import { resolveService } from '../assistant';
-import type { DesktopApi, NoteSnapshot, SearchHit } from '../bridge';
-import { check, shared, terms, uid } from './common';
+import type { DesktopApi, NoteSnapshot } from '../bridge';
+import { check, normalized, uid } from './common';
 import {
   book,
+  forItem,
   inspectReference,
   isAccepted,
   ledger,
@@ -20,7 +21,8 @@ import {
   save,
 } from './memory';
 import { conclusions, mergeItems } from './protocol';
-import type { Conclusion, Memory, OrganizePanelProps, Target } from './types';
+import { localRecommendations } from './recommend';
+import type { Conclusion, Memory, OrganizePanelProps } from './types';
 
 export type Context = Pick<
   OrganizePanelProps,
@@ -83,37 +85,6 @@ async function matchRecord(
   } catch {
     return null;
   }
-}
-
-export function rankTargets(text: string, hits: SearchHit[]): Target[] {
-  const words = terms(text);
-  const candidates = new Map<string, { hit: SearchHit; score: number; subject: number }>();
-  for (const hit of hits) {
-    const subject = shared(words, terms(hit.title));
-    const score =
-      subject * 6 +
-      shared(words, terms(hit.section ?? '')) * 3 +
-      Math.min(4, shared(words, terms(hit.snippet)));
-    const key = JSON.stringify([hit.vaultId, hit.docId]);
-    if ((candidates.get(key)?.score ?? -1) < score) candidates.set(key, { hit, score, subject });
-  }
-  const ranked = [...candidates.values()].sort((a, b) => b.score - a.score);
-  return ranked
-    .filter(
-      (r, index) =>
-        index === 0 ||
-        (index === 1 &&
-          r.subject > 0 &&
-          ranked[0].subject > 0 &&
-          r.score >= ranked[0].score * 0.45),
-    )
-    .map(({ hit }) => ({
-      vaultId: hit.vaultId,
-      noteId: hit.docId,
-      path: hit.path,
-      section: hit.section ?? undefined,
-      revision: hit.revision,
-    }));
 }
 
 function sameMessage(a: HistoryMessage, b: HistoryMessage) {
@@ -315,7 +286,9 @@ export async function generate(
     items: [],
     attempts: [],
   };
-  const items = mergeItems(memory, proposed, await ledger(api, memory));
+  const rows = await ledger(api, memory);
+  const items = mergeItems(memory, proposed, rows);
+  const recommend = localRecommendations(api, signal);
   const warnings: string[] = [];
   if (
     result.omitted ||
@@ -324,21 +297,31 @@ export async function generate(
   )
     warnings.push('部分历史或引用未获准使用，已跳过。');
   if (result.partialNote) warnings.push('服务仅使用了本篇的部分内容。');
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
+    // A repeated proposal replaces its guesses. Explicit destinations and
+    // entries with receipts (including interrupted writes) are never rerouted.
     if (
       !isAccepted(item) ||
-      item.targets.length ||
-      !proposed.some((p) => p.requestId === item.requestId)
+      item.manualTargets ||
+      item.targets.some((t) => !t.revision) ||
+      forItem(rows, item).length ||
+      !proposed.some((p) => isAccepted(p) && normalized(p.text) === normalized(item.text))
     )
       continue;
     check(!signal.aborted, 'cancelled');
+    const next: Conclusion = { ...item, targets: [], candidates: undefined };
+    items[index] = next;
     if (note)
-      item.targets = [{ vaultId: note.info.vaultId, noteId: note.info.id, path: note.info.path }];
+      next.targets = [{ vaultId: note.info.vaultId, noteId: note.info.id, path: note.info.path }];
     else
       try {
-        item.targets = rankTargets(item.text, await matches(api, item.text, vaultIds, signal));
+        Object.assign(
+          next,
+          await recommend(item.text, await matches(api, item.text, vaultIds, signal)),
+        );
       } catch {
-        if (!signal.aborted) warnings.push('本机检索暂不可用，请手动选择目标。');
+        check(!signal.aborted, 'cancelled');
+        warnings.push('本机检索暂不可用，请手动选择目标。');
       }
   }
   if (note) await checkSingle(api, note, full);

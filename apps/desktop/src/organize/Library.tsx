@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Conclusion, Memory, OrganizePanelProps } from './types';
 import {
   book,
+  clarifyTargets,
   forItem,
   inspectReference,
   isAccepted,
@@ -55,7 +56,7 @@ export function Library(props: Props) {
       const batches = list.some(({ value }) => value.attempts.length) ? await api.batches() : [];
       const result = await Promise.all(
         list.map(async ({ key, value }) => ({
-          memory: value,
+          memory: clarifyTargets(value),
           rows: receipts(value, batches),
           deleted: (await api.get('conversations', key)) === null,
         })),

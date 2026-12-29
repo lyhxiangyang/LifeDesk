@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { posix, win32 } from 'node:path';
 import { test } from 'node:test';
-import { verifyInstall } from './verify-install.mjs';
+import { expectedNsisPayload, verifyInstall } from './verify-install.mjs';
 
 function pe(machine) {
   const bytes = Buffer.alloc(128);
@@ -12,6 +12,14 @@ function pe(machine) {
   bytes.write('PE', 64);
   bytes.writeUInt16LE(machine, 68);
   return bytes;
+}
+
+function clientImage(type) {
+  return Buffer.concat([
+    pe(0x8664),
+    Buffer.from(`__TAURI_BUNDLE_TYPE_VAR_${type}`),
+    Buffer.from([0, 0x80, 0xff]),
+  ]);
 }
 
 // Everything, including disk, processes, registry, mount devices and cancellation, is simulated.
@@ -28,6 +36,7 @@ function fixture(windows = true) {
   const mount = join(root, 'volume');
   const note = join(root, '用户', '示例笔记.md');
   const nsi = join(cwd, 'target/release/nsis/x64/installer.nsi');
+  const source = join(cwd, 'target/release/lifedesk.exe');
   const version = '1.2.3';
   const platform = windows ? 'win32' : 'darwin';
   const arch = windows ? 'x64' : 'arm64';
@@ -70,7 +79,7 @@ function fixture(windows = true) {
   stage('build.json', JSON.stringify({ version, platform, arch, commit }));
   if (windows) {
     stage('LifeDesk_1.2.3_x64-setup.exe', pe(0x14c), 'nsis');
-    put(join(cwd, 'target/release/lifedesk.exe'), pe(0x8664));
+    put(source, clientImage('UNK'));
     put(
       nsi,
       [
@@ -79,7 +88,10 @@ function fixture(windows = true) {
         '!define PRODUCTNAME "LifeDesk"',
         '!define MANUFACTURER "lifedesk"',
         '!define BUNDLEID "app.lifedesk.desktop"',
+        `!define VERSION "${version}"`,
         '!define MAINBINARYNAME "lifedesk"',
+        `!define MAINBINARYSRCPATH "${source}"`,
+        '  File "${MAINBINARYSRCPATH}"',
         '!define INSTALLMODE "currentUser"',
         '!define INSTALLWEBVIEW2MODE "downloadBootstrapper"',
         '!define MINIMUMWEBVIEW2VERSION ""',
@@ -112,6 +124,7 @@ function fixture(windows = true) {
     mount,
     note,
     nsi,
+    source,
     join,
     attached: false,
     signal: abort.signal,
@@ -197,7 +210,7 @@ function fixture(windows = true) {
           assert.deepEqual(args, ['/S', '/NS', `/D=${target}`]);
           assert(opts.windowsVerbatimArguments);
           assert(files.has(note));
-          put(exe, pe(0x8664));
+          put(exe, clientImage('NSS'));
           put(uninstaller, pe(0x14c));
           Object.assign(state, {
             registered: true,
@@ -354,6 +367,103 @@ test('Windows installs the x86 wrapper, verifies and probes x64, stops, uninstal
       'clean',
     ]);
     assert(f.messages.some((s) => s.includes('synthetic note')));
+    const original = createHash('sha256').update(clientImage('UNK')).digest('hex');
+    const payload = createHash('sha256').update(clientImage('NSS')).digest('hex');
+    assert.equal(f.messages.filter((line) => line.includes(original)).length, 1);
+    assert.equal(f.messages.filter((line) => line.includes(payload)).length, 3);
+    assert.deepEqual(f.files.get(f.source), clientImage('UNK'));
+  }
+});
+
+test('the single Tauri bundle marker is updated in an independent buffer', () => {
+  const source = clientImage('UNK');
+  const { expected, offset } = expectedNsisPayload(source);
+  assert.equal(offset, 128);
+  assert.deepEqual(expected, clientImage('NSS'));
+  assert.deepEqual(source, clientImage('UNK'));
+});
+
+test('Windows requires the NSIS recipe to use this build as its only main binary input', async () => {
+  const namespaced = fixture();
+  const { files, source, nsi } = namespaced;
+  files.set(
+    nsi,
+    Buffer.from(files.get(nsi).toString().replace(source, win32.toNamespacedPath(source))),
+  );
+  await verifyInstall(namespaced);
+
+  for (const problem of ['missing', 'other', 'duplicate', 'unused', 'repeated', 'version']) {
+    const f = fixture();
+    let script = f.files.get(f.nsi).toString();
+    if (problem === 'missing') script = script.replace('!define MAINBINARYSRCPATH', '; missing');
+    if (problem === 'other') script = script.replace(f.source, f.join(f.cwd, 'other/lifedesk.exe'));
+    if (problem === 'duplicate') script += `\r\n!define MAINBINARYSRCPATH "${f.source}"`;
+    if (problem === 'unused')
+      script = script.replace('File "${MAINBINARYSRCPATH}"', 'File "other.exe"');
+    if (problem === 'repeated') script += '\r\nFile "${MAINBINARYSRCPATH}"';
+    if (problem === 'version') script = script.replace('1.2.3', '1.2.4');
+    f.files.set(f.nsi, Buffer.from(script));
+    await assert.rejects(verifyInstall(f), /NSIS main binary input|NSIS VERSION/);
+    assert.deepEqual(f.calls, ['clean']);
+  }
+});
+
+test('missing, already patched and ambiguous build markers fail before installation', async () => {
+  for (const image of [
+    pe(0x8664),
+    clientImage('NSS'),
+    Buffer.concat([clientImage('UNK'), clientImage('UNK')]),
+  ]) {
+    const f = fixture();
+    f.files.set(f.source, image);
+    await assert.rejects(verifyInstall(f), /one original Tauri UNK marker/);
+    assert.deepEqual(f.calls, ['clean']);
+  }
+});
+
+test('both checks reject any other byte or length difference and a changed source', async () => {
+  const exact = clientImage('NSS');
+  for (const when of ['install', 'Window']) {
+    for (const [image, error] of [
+      [clientImage('UNK'), /differs .*byte 152/],
+      [clientImage('MSI'), /differs .*byte 152/],
+      [Buffer.concat([exact, Buffer.of(0)]), /differs .*byte 158/],
+      [exact.subarray(0, -1), /differs .*byte 157/],
+      [Buffer.concat([exact.subarray(0, -1), Buffer.of(1)]), /differs .*byte 157/],
+      [null, /Original x64 build changed/],
+    ]) {
+      const f = fixture();
+      f.after = (step) => {
+        if (step !== when) return;
+        if (image) f.files.set(f.exe, image);
+        else f.files.get(f.source)[123]++;
+      };
+      await assert.rejects(verifyInstall(f), error);
+      assert.equal(f.calls.includes('spawn'), when === 'Window');
+      assert(!f.calls.includes('uninstall.exe'));
+    }
+  }
+});
+
+test('post-install registry errors identify the field and a wrong uninstaller machine is rejected', async () => {
+  for (const field of [
+    'registered',
+    'remembered',
+    'location',
+    'installLocation',
+    'uninstallString',
+    'main',
+    'displayVersion',
+    'wrapper',
+  ]) {
+    const f = fixture();
+    f.after = (step) => {
+      if (step !== 'install') return;
+      if (field === 'wrapper') f.files.set(f.uninstaller, pe(0x8664));
+      else f.state[field] = null;
+    };
+    await assert.rejects(verifyInstall(f), new RegExp(field));
+    assert(!f.calls.includes('spawn') && !f.calls.includes('uninstall.exe'));
   }
 });
 

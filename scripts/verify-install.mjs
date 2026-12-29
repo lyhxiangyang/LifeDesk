@@ -260,7 +260,7 @@ function peMachine(bytes) {
   return bytes.readUInt16LE(offset + 4);
 }
 
-function verifyNsis(ctx, setup) {
+function verifyNsis(ctx, setup, version) {
   const { read, join, repo, log } = ctx;
   const script = read(join(repo, 'target/release/nsis/x64/installer.nsi'))
     .toString()
@@ -278,6 +278,7 @@ function verifyNsis(ctx, setup) {
     PRODUCTNAME: 'LifeDesk',
     MANUFACTURER: 'lifedesk',
     BUNDLEID: 'app.lifedesk.desktop',
+    VERSION: version,
     MAINBINARYNAME: 'lifedesk',
     INSTALLMODE: 'currentUser',
     INSTALLWEBVIEW2MODE: 'downloadBootstrapper',
@@ -285,17 +286,49 @@ function verifyNsis(ctx, setup) {
   })) {
     assert(script.includes(`!define ${key} "${value}"`), `Unexpected NSIS ${key}`);
   }
+  const source = join(repo, 'target/release/lifedesk.exe');
+  const definitions = script.filter((line) => /^\s*!define\s+MAINBINARYSRCPATH\b/i.test(line));
+  const input = definitions[0]?.match(/^!define MAINBINARYSRCPATH "([^"]+)"$/)?.[1];
+  assert(
+    definitions.length === 1 &&
+      [source, win32.toNamespacedPath(source)].some(
+        (path) => path.toLowerCase() === input?.toLowerCase(),
+      ) &&
+      script.filter((line) => line.trim() === 'File "${MAINBINARYSRCPATH}"').length === 1,
+    'Unexpected NSIS main binary input',
+  );
   log(`NSIS ${machine === 0x14c ? 'x86' : 'x64'} Unicode, current user, x64 payload expected`);
+  return source;
+}
+
+// Tauri CLI 2.13.1, tauri-bundler/src/bundle.rs: patch_binary writes the package
+// token before makensis reads the file, then bundle_project restores the original.
+export function expectedNsisPayload(built) {
+  assert.equal(peMachine(built), 0x8664, 'Expected an x64 LifeDesk executable');
+  const marker = '__TAURI_BUNDLE_TYPE_VAR_UNK';
+  const offset = built.indexOf(marker);
+  assert(
+    offset >= 0 && built.lastIndexOf(marker) === offset,
+    'Expected one original Tauri UNK marker',
+  );
+  const expected = Buffer.from(built);
+  expected.write('NSS', offset + marker.length - 3, 'ascii');
+  return { expected, offset };
 }
 
 async function windowsInstall(ctx, { version, verified }) {
   const { fs, root, repo, home, join, read, stat, check, run, log } = ctx;
   const name = `LifeDesk_${version}_x64-setup.exe`;
   const stagedInstaller = verified(name, 'nsis');
-  verifyNsis(ctx, stagedInstaller);
+  const source = verifyNsis(ctx, stagedInstaller, version);
   const installer = join(root, name);
-  const built = read(join(repo, 'target/release/lifedesk.exe'));
-  assert.equal(peMachine(built), 0x8664, 'Expected an x64 LifeDesk executable');
+  const built = read(source);
+  const originalHash = sha256(built);
+  log(`Original x64 build: ${built.length} bytes, SHA-256 ${originalHash}`);
+  const { expected, offset } = expectedNsisPayload(built);
+  log(
+    `Expected NSIS payload (UNK to NSS, marker offset ${offset}): ${expected.length} bytes, SHA-256 ${sha256(expected)}`,
+  );
   const target = join(root, '安装 LifeDesk');
   const exe = join(target, 'lifedesk.exe');
   const uninstall = join(target, 'uninstall.exe');
@@ -328,21 +361,32 @@ async function windowsInstall(ctx, { version, verified }) {
     ctx.ready();
     check(target, 'directory');
     assert.equal(
-      sha256(read(exe)),
-      sha256(built),
-      'Installed executable differs from the x64 build',
+      sha256(read(source)),
+      originalHash,
+      'Original x64 build changed during verification',
     );
+    const installed = read(exe);
+    log(`Installed x64 image: ${installed.length} bytes, SHA-256 ${sha256(installed)}`);
+    if (!installed.equals(expected)) {
+      const commonLength = Math.min(expected.length, installed.length);
+      let first = 0;
+      while (first < commonLength && installed[first] === expected[first]) first++;
+      throw new Error(
+        `Installed executable differs from the expected NSIS payload at byte ${first}`,
+      );
+    }
     const info = await state(true, true);
-    assert(
-      info.registered &&
-        info.remembered &&
-        info.location === target &&
-        info.installLocation === `"${target}"` &&
-        info.uninstallString === `"${uninstall}"` &&
-        info.main === 'lifedesk.exe' &&
-        info.displayVersion === version,
-      'Refusing an unrecognized LifeDesk installation',
-    );
+    for (const [key, value] of Object.entries({
+      registered: true,
+      remembered: true,
+      location: target,
+      installLocation: `"${target}"`,
+      uninstallString: `"${uninstall}"`,
+      main: 'lifedesk.exe',
+      displayVersion: version,
+    })) {
+      assert(info[key] === value, `Refusing an unrecognized LifeDesk installation (${key})`);
+    }
     const bytes = read(uninstall);
     assert.equal(peMachine(bytes), peMachine(read(installer)), 'Unexpected uninstaller wrapper');
     return sha256(bytes);
@@ -366,7 +410,7 @@ async function windowsInstall(ctx, { version, verified }) {
   fs.writeFileSync(note, content, { flag: 'wx' });
   await run(installer, ['/S', '/NS', `/D=${target}`], { timeout: 90_000, nsis: true });
   const fingerprint = await owned();
-  log(`Installed x64 executable matches the build (${built.length} bytes)`);
+  log('Installed x64 executable matches the expected NSIS payload byte for byte');
   try {
     await launch(ctx, exe, (pid) => ps(['Window', String(pid), exe]));
   } finally {
@@ -377,10 +421,8 @@ async function windowsInstall(ctx, { version, verified }) {
     fs.copyFileSync(uninstall, copy, fs.constants.COPYFILE_EXCL);
     assert.equal(sha256(read(copy)), fingerprint, 'Invalid uninstaller copy');
     await run(copy, ['/S', `_?=${target}`], { cleanup: true, timeout: 90_000, nsis: true });
-    assert(
-      !stat(target) && (await state(true)).registered === false,
-      'NSIS left the install directory or uninstall registration behind',
-    );
+    assert(!stat(target), 'NSIS left the install directory behind');
+    assert((await state(true)).registered === false, 'NSIS left the uninstall registration behind');
     assert(read(note).equals(content), 'The synthetic note changed during uninstall');
     log('Uninstalled the temporary copy and verified the separate synthetic note byte for byte');
   }

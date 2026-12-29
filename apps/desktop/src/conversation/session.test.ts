@@ -210,6 +210,29 @@ function screen(host: Host, session: ChatSession, compact = false): View {
 }
 
 describe('service destinations', () => {
+  it('omits a repeated destination only for the same fully visible service in a wide chat', async () => {
+    const f = fixture();
+    f.settings.services = [a, b].map((item) => ({ ...item, name: '样本', endpoint: 'invalid' }));
+    const c = await f.boot();
+    const view = screen(f.host, c);
+    const [first, second] = view.state.settings!.services;
+    const render = (view: View, visibleService?: Service) =>
+      renderToStaticMarkup(createElement(Composer, { view, visibleService, centered: view.home }));
+    const destination = '对话服务 · 样本 · 编号 a';
+    expect(render(view)).toContain(destination);
+    expect(render(view, second)).toContain(destination);
+    expect(render(view, first)).not.toContain(destination);
+    expect(render(screen(f.host, c, true), first)).toContain(destination);
+    const single = screen(f.single, await f.boot(f.single));
+    expect(render(single, single.state.settings!.services[0])).toContain(destination);
+    await ask(c);
+    const reply = screen(f.host, c);
+    const transcript = renderToStaticMarkup(createElement(Transcript, { view: reply }));
+    expect(transcript).toContain('请 样本 · 编号 b 追加回答');
+    expect(transcript).toContain('title="样本 · 账户 sample · 模型 text · 地址不可用 · 编号 b"');
+    expect(transcript).not.toContain('invalid');
+  });
+
   it('distinguishes namesakes before sending, in citations and at append confirmation without storing labels', async () => {
     const f = fixture();
     const first = { ...a, name: '样本' };
@@ -232,14 +255,14 @@ describe('service destinations', () => {
     const reply = screen(f.host, c, true);
     const transcript = renderToStaticMarkup(createElement(Transcript, { view: reply }));
     expect(transcript).toContain('已提供给 样本 · example.invalid/a');
-    expect(transcript).toContain(
-      '请 样本 · 账户 sample · 模型 text · ' + second.endpoint + ' 追加回答',
-    );
+    expect(transcript).toContain('请 样本 · example.invalid/b 追加回答');
+    const full = '样本 · 账户 sample · 模型 text · ' + second.endpoint;
+    expect(transcript).toContain('title="' + full + '"');
     const append = { turn: last(c), service: second };
     const confirmation = renderToStaticMarkup(
       createElement(Popover, { view: reply, overlay: { append } }),
     );
-    expect(confirmation).toContain(second.endpoint);
+    expect(confirmation).toContain(full);
     expect(confirmation).not.toContain(first.endpoint);
     expect(f.send).toHaveBeenCalledOnce();
     await c.send(c.id, append);

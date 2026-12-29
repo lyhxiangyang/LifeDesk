@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
 import type { AssistantApi, Service } from './index';
-import { serviceLabel } from './labels';
+import { appendServiceLabel, serviceDetails, serviceLabel } from './labels';
 import { ModelSettings } from '../shell/ModelSettings';
 
 function service(id: string, fields: Partial<Service> = {}): Service {
@@ -52,6 +52,29 @@ test('shows the host and port, adding the actual path when origins coincide', ()
   expect(serviceLabel(second, all, true)).toContain(second.endpoint);
 });
 
+test('only abbreviates shared path segments on the way to the append confirmation', () => {
+  const alpha = service('config-01', {
+    endpoint: 'https://example.invalid:6443/tenant/alpha/v1/chat/completions',
+  });
+  const beta = service('config-02', {
+    endpoint: 'https://example.invalid:6443/tenant/beta/v1/chat/completions',
+  });
+  const pair = [alpha, beta];
+  expect(appendServiceLabel(alpha, pair)).toBe('笔记助手 · …/alpha/…');
+  expect(appendServiceLabel(beta, pair)).toBe('笔记助手 · …/beta/…');
+  expect(serviceLabel(beta, pair)).toContain(
+    'example.invalid:6443/tenant/beta/v1/chat/completions',
+  );
+  expect(serviceLabel(beta, pair, true)).toContain(beta.endpoint);
+  const duplicate = service('config-11', { endpoint: alpha.endpoint });
+  expect(appendServiceLabel(alpha, [...pair, duplicate])).toBe('笔记助手 · …/alpha/… · 编号 01');
+  const otherPort = service('config-03', { endpoint: beta.endpoint.replace('6443', '6444') });
+  expect(appendServiceLabel(beta, [...pair, otherPort])).toContain(
+    'example.invalid:6443/tenant/beta',
+  );
+  expect(appendServiceLabel(otherPort, [...pair, otherPort])).toContain('example.invalid:6444');
+});
+
 test('identical destinations use the shortest distinguishing configuration suffix in either order', () => {
   const second = service('config-11', { stream: false });
   const third = service('config-33');
@@ -83,12 +106,42 @@ test('never reflects credentials, recipient IDs, queries, fragments or invalid a
   const invalid = service('config-21', { endpoint: 'private-input' });
   const all = [first, unsafe, invalid];
   for (const item of all) {
+    expect(appendServiceLabel(item, all)).not.toMatch(/private-|user:|[?#]/);
     for (const full of [false, true]) {
       expect(serviceLabel(item, all, full)).not.toMatch(/private-|user:|[?#]/);
     }
   }
   expect(serviceLabel(unsafe, all, true)).toContain(first.endpoint);
   expect(serviceLabel(invalid, all, true)).toContain('地址不可用');
+});
+
+test('splits the complete destination without parsing user labels or exposing private fields', () => {
+  const choice = service('config-01', {
+    name: '收集 · 整理',
+    endpoint: 'https://user:private-pass@example.invalid:6443/tenant/alpha/v1?key=private-key#part',
+  });
+  const other = service('config-11', {
+    name: choice.name,
+    endpoint: 'https://example.invalid:6443/tenant/beta/v1',
+  });
+  const all = [choice, other];
+  expect(serviceDetails(choice, all)).toEqual({
+    label:
+      '收集 · 整理 · 账户 小组甲 · 模型 文本模型 · https://example.invalid:6443/tenant/alpha/v1',
+    name: choice.name,
+    account: choice.account,
+    model: choice.model,
+    endpoint: 'https://example.invalid:6443/tenant/alpha/v1',
+    suffix: '',
+  });
+  const invalid = all.map((item) => ({ ...item, endpoint: 'private-invalid-' + item.id }));
+  for (const item of invalid) {
+    const parts = serviceDetails(item, invalid);
+    expect(parts.endpoint).toBe('地址不可用');
+    expect(parts.suffix).toBe(' · 编号 ' + item.id.slice(-2));
+    expect(parts.label).toBe(serviceLabel(item, invalid, true));
+    expect(JSON.stringify(parts)).not.toMatch(/private-|config-/);
+  }
 });
 
 test('global and vault selectors use the same labels as settings cards and accessible actions', () => {

@@ -21,7 +21,23 @@ function describe(service: Service) {
 
 type Description = ReturnType<typeof describe>;
 
-function concise(item: Description, all: Description[]) {
+// Only the invitation to open the confirmation can omit shared path segments.
+function appendPath(item: Description, different: Description[]) {
+  if (different.some((other) => other.host !== item.host)) return null;
+  const paths = [item, ...different].map((row) => row.endpoint.split('/').slice(3));
+  const [path] = paths;
+  if (paths.some((other) => other.length !== path.length)) return null;
+  const common = (i: number) => paths.every((other) => other[i] === path[i]);
+  let start = 0,
+    end = path.length;
+  while (start < end && common(start)) start++;
+  while (end > start && common(end - 1)) end--;
+  const excerpt = path.slice(start, end).join('/');
+  if (!excerpt || (start === 0 && end === path.length)) return null;
+  return '…/' + excerpt + (end < path.length ? '/…' : '');
+}
+
+function concise(item: Description, all: Description[], append: boolean) {
   const parts = [item.name];
   let matches = all.filter((other) => other.name === item.name);
   for (const field of ['account', 'model'] as const) {
@@ -32,19 +48,20 @@ function concise(item: Description, all: Description[]) {
   const different = matches.filter((other) => other.endpoint !== item.endpoint);
   if (different.length) {
     const pathNeeded = different.some((other) => other.host === item.host);
-    parts.push(pathNeeded ? item.endpoint.replace(/^https:\/\//, '') : item.host);
+    const path = append && pathNeeded ? appendPath(item, different) : null;
+    parts.push(path ?? (pathNeeded ? item.endpoint.replace(/^https:\/\//, '') : item.host));
   }
   return parts.join(' · ');
 }
 
-export function serviceLabel(s: Service, all: readonly Service[], full = false): string {
+function format(s: Service, all: readonly Service[], mode: 'full' | 'short' | 'append') {
   const item = describe(s);
   const others = all.filter((other) => other.id !== s.id).map(describe);
   const rows = [item, ...others];
   function label(row: Description) {
-    return full
+    return mode === 'full'
       ? [row.name, '账户 ' + row.account, '模型 ' + row.model, row.endpoint].join(' · ')
-      : concise(row, rows);
+      : concise(row, rows, mode === 'append');
   }
   const text = label(item);
   // Check the displayed text itself, including names containing separators.
@@ -52,9 +69,24 @@ export function serviceLabel(s: Service, all: readonly Service[], full = false):
     (other) =>
       (text === other.name || text.startsWith(other.name + ' · ')) && label(other) === text,
   );
-  if (!duplicates.length) return text;
   let length = 1;
   while (length < s.id.length && duplicates.some((other) => other.id.endsWith(s.id.slice(-length))))
     length++;
-  return text + ' · 编号 ' + s.id.slice(-length);
+  const suffix = duplicates.length ? ' · 编号 ' + s.id.slice(-length) : '';
+  return { label: text + suffix, item, suffix };
+}
+
+export function serviceLabel(s: Service, all: readonly Service[], full = false): string {
+  return format(s, all, full ? 'full' : 'short').label;
+}
+
+export function appendServiceLabel(s: Service, all: readonly Service[]) {
+  return format(s, all, 'append').label;
+}
+
+// Keep the visible parts and the accessible name on the same sanitized address.
+export function serviceDetails(s: Service, all: readonly Service[]) {
+  const { label, item, suffix } = format(s, all, 'full');
+  const { name, account, model, endpoint } = item;
+  return { label, name, account, model, endpoint, suffix };
 }

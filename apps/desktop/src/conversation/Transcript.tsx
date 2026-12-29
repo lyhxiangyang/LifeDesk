@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react';
-import { serviceLabel } from '../assistant/labels';
+import { appendServiceLabel, serviceLabel } from '../assistant/labels';
 import { appendOptions, serviceFor } from './context';
 import { Overview, Welcome } from './Navigation';
 import { running } from './session';
@@ -179,10 +179,11 @@ function Message({ turn, view }: { turn: Turn; view: View }) {
                   <Button
                     className={s.secondary}
                     key={service.id}
+                    title={serviceLabel(service, services, true)}
                     disabled={running(current)}
                     onClick={() => view.show({ append: { turn, service } })}
                   >
-                    请 {serviceLabel(service, services, true)} 追加回答
+                    请 {appendServiceLabel(service, services)} 追加回答
                   </Button>
                 ))}
               </div>

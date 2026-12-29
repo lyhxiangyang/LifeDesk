@@ -33,7 +33,17 @@ jobs:
           pnpm --dir packages/editor test:browser:build
           # The workspace tests above already built the debug example.
           node scripts/editor-webview.mjs --frames
+      - name: Test desktop IPC across two hidden native WebViews
+        shell: bash
+        timeout-minutes: 5
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          node --test scripts/native-webview.test.mjs
+          node scripts/native-webview.mjs
       - name: Build the native client
         run: pnpm build --outputStyle=stream
+      - name: Check release assets and executable for native IPC test code
+        run: node scripts/native-webview.mjs --check-release
       - name: Check that the client process stays running
         run: node scripts/smoke-client.mjs

@@ -22,6 +22,8 @@ pub(crate) struct Plan {
     pub tmp: String,
     pub staged_id: Option<String>,
     pub issued: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rename: Option<crate::rename::Move>,
 }
 
 pub(crate) struct Step {
@@ -30,6 +32,12 @@ pub(crate) struct Step {
 }
 
 impl Step {
+    pub fn source<'a>(&'a self, dir: &Dir, name: &'a str) -> VaultResult<&'a str> {
+        match &self.plan.rename {
+            Some(movement) => movement.source(dir, &self.item.path),
+            None => Ok(name),
+        }
+    }
     pub fn new(plan: Plan) -> VaultResult<Self> {
         let c = &plan.preview.change;
         let item = ItemResult {
@@ -82,12 +90,48 @@ fn observe(store: &Store, step: &Step) -> VaultResult<Observed> {
     let (dir, name) = step.parent(store)?;
     let item = &step.item;
     let plan = &step.plan;
+    if let Some(movement) = &plan.rename {
+        use crate::rename::Location;
+        match movement.locate(&dir, &item.path)? {
+            Location::Original => {
+                let old = crate::maintenance::leaf(&movement.old_path);
+                dir.verify(
+                    old,
+                    plan.original_id.as_deref().ok_or_else(VaultError::state)?,
+                    item.before_version
+                        .as_deref()
+                        .ok_or_else(VaultError::state)?,
+                )?;
+                return Ok(Observed::Pending);
+            }
+            Location::Temporary => {
+                return Err(VaultError::new(
+                    "interruptedMove",
+                    "笔记仍在改名临时位置，请核对后恢复",
+                ))
+            }
+            Location::Destination => {}
+        }
+    }
     if dir.kind(name)?.is_none() && item.before_version.is_none() {
         return Ok(Observed::Pending);
     }
     let mut file = dir.regular(name, false)?;
     let id = identity(&file)?;
     let version = hash(&read_bytes(&mut file)?);
+    if let Some(movement) = &plan.rename {
+        // The name may have been published just before a crash, while a
+        // staged self-reference update has not. Preserve the note binding
+        // even when the content step still needs a new confirmation.
+        if plan.issued
+            && (plan.original_id.as_ref() == Some(&id) || plan.staged_id.as_ref() == Some(&id))
+        {
+            store.db.execute(
+                "UPDATE notes SET path=?1 WHERE id=?2 AND vault_id=?3 AND path=?4 AND identity=?5 AND active=1",
+                params![item.path, item.note_id, item.vault_id, movement.old_path, plan.original_id],
+            )?;
+        }
+    }
     if plan.issued && version == item.target_version && plan.staged_id.as_ref() == Some(&id) {
         if let (Some(original), Some(before)) = (&plan.original_id, &item.before_version) {
             if !step.unchanged() {
@@ -121,7 +165,9 @@ impl Vault {
         rows.map(|id| store.batch(&id?)).collect()
     }
 
-    /// Only unresolved changes retain their proposed text in the journal.
+    /// Unresolved changes retain their proposed text in the journal. An
+    /// incomplete rename also retains the original text of its completed
+    /// entries until its remaining links have been reviewed.
     pub fn recovery_items(&self, batch_id: &str) -> VaultResult<Vec<PreviewItem>> {
         let store = self.store()?;
         store.batch(batch_id)?;
@@ -192,7 +238,7 @@ impl Store {
         Ok(batch)
     }
 
-    fn unfinished(&self, id: &str) -> VaultResult<Vec<(usize, Step)>> {
+    pub(crate) fn unfinished(&self, id: &str) -> VaultResult<Vec<(usize, Step)>> {
         let mut stmt = self.db.prepare(
             "SELECT position,result,recovery FROM items
             WHERE batch_id=?1 AND recovery IS NOT NULL ORDER BY position",
@@ -275,7 +321,7 @@ impl Store {
         Ok(id)
     }
 
-    pub fn mark_issued(&self, id: &str, position: usize, step: &Step) -> VaultResult<()> {
+    pub fn checkpoint_step(&self, id: &str, position: usize, step: &Step) -> VaultResult<()> {
         let updated = self.db.execute(
             "UPDATE items SET recovery=?1 WHERE batch_id=?2 AND position=?3 AND recovery IS NOT NULL",
             params![serde_json::to_string(&step.plan)?,id,position])?;
@@ -297,8 +343,14 @@ impl Store {
         item.error = None;
         let tx = self.db.transaction()?;
         tx.execute("INSERT INTO notes(id,vault_id,path,version,identity) VALUES (?1,?2,?3,?4,?5)
-                    ON CONFLICT(id) DO UPDATE SET version=excluded.version,identity=excluded.identity",
+                    ON CONFLICT(id) DO UPDATE SET path=excluded.path,version=excluded.version,identity=excluded.identity",
             params![item.note_id,item.vault_id,item.path,item.target_version,file_id])?;
+        crate::cleanup::observe_pastes(
+            &tx,
+            &item.vault_id,
+            &item.path,
+            &step.plan.preview.change.content,
+        )?;
         if let Some(source) = &item.source_version {
             tx.execute(
                 "INSERT INTO applied(note_id,source_version,batch_id) VALUES (?1,?2,?3)",
@@ -383,7 +435,9 @@ impl Store {
 
     pub fn finish_batch(&self, id: &str) -> VaultResult<BatchResult> {
         let tx = self.db.unchecked_transaction()?;
-        for (position, mut step) in self.unfinished(id)? {
+        let steps = self.unfinished(id)?;
+        let movement = steps.first().and_then(|(_, step)| step.plan.rename.clone());
+        for (position, mut step) in steps {
             if step.item.status != "completed" {
                 continue;
             }
@@ -393,10 +447,12 @@ impl Store {
                         tx.execute("DELETE FROM drafts WHERE note_id=?1 AND tab_id=?2 AND base_version=?3 AND content=?4",
                             params![step.item.note_id,tab,step.item.before_version,step.plan.preview.change.content])?;
                     }
-                    tx.execute(
-                        "UPDATE items SET recovery=NULL WHERE batch_id=?1 AND position=?2",
-                        params![id, position],
-                    )?;
+                    if movement.is_none() {
+                        tx.execute(
+                            "UPDATE items SET recovery=NULL WHERE batch_id=?1 AND position=?2",
+                            params![id, position],
+                        )?;
+                    }
                 }
                 Err(error) => {
                     step.item.status = "review".into();
@@ -415,6 +471,19 @@ impl Store {
             }
         }
         let mut batch = self.batch(id)?;
+        if let Some(movement) = &movement {
+            if batch.items.iter().all(|i| i.status == "completed") {
+                if let Err(error) = movement.verify_scope(self, &batch) {
+                    let item = &mut batch.items[0];
+                    item.status = "review".into();
+                    item.error = Some(error);
+                    tx.execute(
+                        "UPDATE items SET result=?1 WHERE batch_id=?2 AND position=0",
+                        params![serde_json::to_string(item)?, id],
+                    )?;
+                }
+            }
+        }
         let finished = batch
             .items
             .iter()
@@ -430,12 +499,63 @@ impl Store {
             "blocked"
         }
         .into();
+        // A partial rename needs its original namespace and before-images,
+        // including the already published steps, for a reviewed replan.
+        if batch.status == "completed" {
+            if let Some(movement) = movement {
+                tx.execute("UPDATE items SET recovery=NULL WHERE batch_id=?1", [id])?;
+                self.release_rename(movement.previous)?;
+            }
+        }
         tx.execute(
             "UPDATE batches SET status=?1 WHERE id=?2",
             params![batch.status, id],
         )?;
         tx.commit()?;
         Ok(batch)
+    }
+
+    fn release_rename(&self, mut previous: Option<String>) -> VaultResult<()> {
+        let mut seen = std::collections::HashSet::new();
+        while let Some(id) = previous.take() {
+            if !seen.insert(id.clone()) {
+                return Err(VaultError::state());
+            }
+            for (position, step) in self.unfinished(&id)? {
+                if let Some(movement) = &step.plan.rename {
+                    previous = movement.previous.clone();
+                }
+                if (step.item.status != "review" || position == 0)
+                    && self.release_staged_copy(&step).is_ok()
+                {
+                    self.db.execute(
+                        "UPDATE items SET recovery=NULL WHERE batch_id=?1 AND position=?2",
+                        params![id, position],
+                    )?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // A disputed backup or an inaccessible old parent keeps the recovery
+    // record. Neither should prevent a new, verified batch from committing.
+    fn release_staged_copy(&self, step: &Step) -> VaultResult<()> {
+        if step.unchanged() {
+            return Ok(());
+        }
+        let Some(staged) = &step.plan.staged_id else {
+            return Ok(());
+        };
+        let (dir, _) = step.parent(self)?;
+        if dir.kind(&step.plan.tmp)?.is_some() {
+            dir.verify(&step.plan.tmp, staged, &step.item.target_version)?;
+            dir.remove(&step.plan.tmp)?;
+        }
+        if dir.kind(&Dir::backup_name(&step.plan.tmp))?.is_some() {
+            return Err(VaultError::conflict());
+        }
+        Ok(())
     }
 
     pub fn reconcile_interrupted(&mut self) -> VaultResult<()> {

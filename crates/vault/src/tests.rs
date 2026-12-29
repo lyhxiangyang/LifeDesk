@@ -1042,3 +1042,6 @@ fn all_selected_conflicts_are_reported_before_staging() {
     assert_eq!(f.read("a.md"), "old");
     assert_eq!(f.read("b.md"), "ext");
 }
+
+#[path = "maintenance_tests.rs"]
+mod maintenance_tests;

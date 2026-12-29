@@ -27,17 +27,51 @@ use crate::{
 pub struct Host {
     pub ready: Arc<OnceLock<VaultResult<Desktop>>>,
     requests: Arc<Mutex<Requests>>,
+    pub(crate) imports: Arc<Mutex<Requests>>,
 }
 
 #[derive(Default)]
-struct Requests {
+pub(crate) struct Requests {
     active: HashMap<String, Arc<AtomicBool>>,
     // Cancellation may arrive before the async command starts running.
     early: VecDeque<String>,
 }
 
+impl Requests {
+    pub fn start(&mut self, id: &str, limit: usize, busy: &str) -> VaultResult<Arc<AtomicBool>> {
+        check_id(id)?;
+        if self.active.len() >= limit || self.active.contains_key(id) {
+            return Err(error("busy", busy));
+        }
+        let early = self.early.iter().position(|key| key == id);
+        if let Some(pos) = early {
+            self.early.remove(pos);
+        }
+        let stop = Arc::new(AtomicBool::new(early.is_some()));
+        self.active.insert(id.into(), stop.clone());
+        Ok(stop)
+    }
+
+    pub fn finish(&mut self, id: &str) {
+        self.active.remove(id);
+    }
+
+    pub fn cancel(&mut self, id: String) -> VaultResult<()> {
+        check_id(&id)?;
+        if let Some(stop) = self.active.get(&id) {
+            stop.store(true, Ordering::Relaxed);
+        } else if !self.early.contains(&id) {
+            if self.early.len() == 64 {
+                self.early.pop_front();
+            }
+            self.early.push_back(id);
+        }
+        Ok(())
+    }
+}
+
 impl Host {
-    async fn run<T: Send + 'static>(
+    pub(crate) async fn run<T: Send + 'static>(
         &self,
         work: impl FnOnce(&Desktop) -> VaultResult<T> + Send + 'static,
     ) -> VaultResult<T> {
@@ -158,21 +192,16 @@ pub async fn search_notes(
     request_id: String,
     query: Value,
 ) -> VaultResult<Vec<SearchHit>> {
-    check_id(&request_id)?;
-    let stop = Arc::new(AtomicBool::new(false));
-    {
-        let mut requests = state.requests.lock().map_err(|_| invalid())?;
-        if let Some(pos) = requests.early.iter().position(|id| id == &request_id) {
-            requests.early.remove(pos);
-            return Err(cancelled());
-        }
-        if requests.active.len() >= 16 || requests.active.contains_key(&request_id) {
-            return Err(error("busy", "已有检索正在进行，请稍后重试。"));
-        }
-        requests.active.insert(request_id.clone(), stop.clone());
-    }
+    let stop = state.requests.lock().map_err(|_| invalid())?.start(
+        &request_id,
+        16,
+        "已有检索正在进行，请稍后重试。",
+    )?;
     let result = state
         .run(move |app| {
+            if stop.load(Ordering::Relaxed) {
+                return Err(cancelled());
+            }
             let query = serde_json::from_value(query).map_err(|_| invalid())?;
             app.index.search(&query, &stop)
         })
@@ -181,22 +210,15 @@ pub async fn search_notes(
         .requests
         .lock()
         .map_err(|_| invalid())?
-        .active
-        .remove(&request_id);
+        .finish(&request_id);
     result
 }
 
 #[tauri::command]
 pub fn cancel_search(state: State<'_, Host>, request_id: String) -> VaultResult<()> {
-    check_id(&request_id)?;
-    let mut requests = state.requests.lock().map_err(|_| invalid())?;
-    if let Some(stop) = requests.active.get(&request_id) {
-        stop.store(true, Ordering::Relaxed);
-    } else {
-        if requests.early.len() == 64 {
-            requests.early.pop_front();
-        }
-        requests.early.push_back(request_id);
-    }
-    Ok(())
+    state
+        .requests
+        .lock()
+        .map_err(|_| invalid())?
+        .cancel(request_id)
 }

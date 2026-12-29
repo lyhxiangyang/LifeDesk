@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use lifedesk_search::{parse_references, rewrite_links_on_rename, IssueKind, VaultPaths};
+use rusqlite::OptionalExtension;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -336,6 +337,31 @@ impl Store {
     ) -> VaultResult<RenameProposal> {
         movement.check(new_path)?;
         let binding = self.binding(vault, note)?;
+        // A published move can still have outstanding incoming links. Moving
+        // the same target again would invalidate the recovery namespace.
+        if movement.previous.is_none() {
+            let pending: Option<String> = self
+                .db
+                .query_row(
+                    "SELECT batch_id FROM items JOIN batches ON batches.id=items.batch_id
+                     WHERE position=0 AND recovery IS NOT NULL
+                       AND batches.status IN ('partial','review','running')
+                       AND json_extract(recovery,'$.rename') IS NOT NULL
+                       AND json_extract(recovery,'$.issued')=1
+                       AND json_extract(result,'$.noteId')=?1
+                     ORDER BY batches.rowid DESC LIMIT 1",
+                    [note],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(batch) = pending {
+                return Err(VaultError::new(
+                    "interruptedMove",
+                    "这篇笔记的上次改名尚未完成，请先在恢复记录中重新核对。",
+                )
+                .batch(&batch));
+            }
+        }
         let old = &movement.old_path;
         let root = self.root(vault)?;
         let mut inventory = Inventory::load(&root)?;

@@ -126,6 +126,13 @@ impl Index {
         }
     }
 
+    // A committed operation must keep its receipt even if refreshing fails.
+    pub fn scan_failed(&self, vault: &str) {
+        let mut state = self.lock();
+        state.epoch += 1;
+        state.incomplete.insert(vault.to_owned());
+    }
+
     pub fn scan(self: &Arc<Self>, vault: &str, notes: &[NoteInfo]) {
         let mut s = self.lock();
         s.epoch += 1;

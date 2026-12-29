@@ -4,6 +4,7 @@ mod command_tests;
 mod commands;
 mod desktop;
 mod index;
+mod operations;
 mod storage;
 
 use commands::Host;
@@ -32,6 +33,9 @@ fn handlers<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         commands::paste_image,
         commands::search_notes,
         commands::cancel_search,
+        operations::operations,
+        operations::run_import,
+        operations::cancel_import,
         assistant::assistant_settings,
         assistant::assistant_save_service,
         assistant::assistant_remove_service,

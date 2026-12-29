@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { devNull, tmpdir } from 'node:os';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { github, publishRelease } from './publish-release.mjs';
@@ -20,7 +20,11 @@ const master = 'refs/heads/master';
 const marker = 'releases/v0.1.0.md';
 
 function history(t) {
-  const cwd = temp(t);
+  const root = temp(t);
+  const cwd = join(root, 'repo');
+  const config = join(root, 'gitconfig');
+  mkdirSync(cwd);
+  writeFileSync(config, '');
   const git = (...args) =>
     execFileSync('git', args, {
       cwd,
@@ -28,7 +32,7 @@ function history(t) {
       env: {
         PATH: process.env.PATH,
         SystemRoot: process.env.SystemRoot,
-        GIT_CONFIG_GLOBAL: devNull,
+        GIT_CONFIG_GLOBAL: config,
         GIT_CONFIG_NOSYSTEM: '1',
       },
     }).trim();

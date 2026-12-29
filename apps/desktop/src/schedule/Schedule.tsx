@@ -140,7 +140,7 @@ export function Schedule(props: ScheduleProps) {
   const { index, today } = agenda;
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [dated, setDated] = useState(false);
-  const [dates, setDates] = useState<DateView>({ scope: undefined, filter: 'recent' });
+  const [dates, setDates] = useState<DateView>({ scope: undefined, filter: 'month' });
   const [current, setCurrent] = useState<Scope>();
   const [entry, setEntry] = useState<EditorEntry | null>(null);
   useNavigationLock(active && !!entry);
@@ -181,6 +181,10 @@ export function Schedule(props: ScheduleProps) {
     if ('projectId' in value) {
       if (!removed && !dated) showProject(value.projectId, value.id);
       if (!removed && dated) {
+        if (dates.filter === 'month') {
+          setDates({ ...dates, day: value.date || dates.day, unscheduled: !value.date });
+          return;
+        }
         const filter = !value.date ? 'undated' : 'day';
         setDates({
           scope: scope === undefined ? undefined : value.projectId,
@@ -281,7 +285,7 @@ export function Schedule(props: ScheduleProps) {
               reveal={target}
               showStandalone={() => showProject(null)}
               showDates={() => {
-                setDates({ ...dates, scope: owner, filter: 'recent' });
+                setDates({ ...dates, scope: owner, filter: 'month' });
                 setDated(true);
               }}
             />

@@ -1,4 +1,6 @@
+import { useState } from 'react';
 import { dateGroups, shift, upcoming, validDay, type DateFilter } from './calendar';
+import { Month } from './Month';
 import { Groups, type ViewProps } from './Plans';
 import { makePlan } from './Editor';
 import back from './icons/back.svg';
@@ -8,11 +10,13 @@ import styles from './schedule.module.css';
 
 export interface DateView {
   scope: string | null | undefined;
-  filter: DateFilter;
+  filter: DateFilter | 'month';
   day?: string;
+  unscheduled?: boolean;
 }
 
 interface DatesProps extends ViewProps {
+  toolbar?: HTMLElement | null;
   view: DateView;
   setView: (next: DateView) => void;
   showProject: (id: string | null, planId: string) => void;
@@ -25,9 +29,21 @@ const filters = [
   ['undated', '未排期'],
 ] as const;
 
-export function Dates({ view, setView, showProject, agenda, index, open }: DatesProps) {
+export function Dates({ view, setView, showProject, agenda, index, open, toolbar }: DatesProps) {
   const { scope, filter } = view;
   const day = view.day ?? agenda.today;
+  const [list, setList] = useState<DateFilter>();
+  if (filter === 'month') {
+    return (
+      <Month
+        {...{ scope, day, agenda, index, open, toolbar }}
+        select={(day) => setView({ scope, filter, day })}
+        returning={!!list}
+        unscheduled={view.unscheduled}
+        showList={(filter = list ?? 'recent') => setView({ scope, filter, day: view.day })}
+      />
+    );
+  }
   const selectDay = (day?: string) => setView({ ...view, day, filter: 'day' });
   const recent = filter === 'recent';
   const plans = (recent ? index.leaves : index.data.plans).filter(
@@ -63,6 +79,16 @@ export function Dates({ view, setView, showProject, agenda, index, open }: Dates
       </header>
       <nav className={styles.dateNav} aria-label="日期范围">
         <div className={styles.tabs}>
+          <button
+            autoFocus
+            type="button"
+            onClick={() => {
+              setList(filter);
+              setView({ ...view, filter: 'month' });
+            }}
+          >
+            月历
+          </button>
           {filters.map(([value, title]) => (
             <button
               type="button"

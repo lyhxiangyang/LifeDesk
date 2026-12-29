@@ -1,6 +1,7 @@
+// @vitest-environment jsdom
 import { act, StrictMode, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { DesktopApi, NoteInfo } from '../bridge';
 import {
   operations,
@@ -35,8 +36,7 @@ test('the shell receives all three independent tool slots', () => {
   });
 });
 
-// Run these mount and keyboard cases with Vitest's optional --environment jsdom.
-if (typeof document !== 'undefined') {
+describe('maintenance tool interactions', () => {
   const actions = vi.mocked(operations);
   const vault = { id: 'v', name: '种植', root: '春/种植' };
   const note: NoteInfo = {
@@ -364,4 +364,4 @@ if (typeof document !== 'undefined') {
     expect(props.close).toHaveBeenCalledOnce();
     expect(props.refresh).toHaveBeenCalledTimes(2);
   });
-}
+});

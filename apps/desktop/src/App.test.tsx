@@ -1,7 +1,8 @@
+// @vitest-environment jsdom
 import { act, StrictMode, useImperativeHandle, type Ref } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { AssistantApi, Service, Settings, Usage } from './assistant';
 import type { DesktopApi, NoteInfo, SearchHit } from './bridge';
 import type { ConversationProps } from './conversation';
@@ -10,6 +11,17 @@ import { Search } from './shell/Search';
 import App from './App';
 
 const mocks = vi.hoisted(() => ({
+  maintenance: {
+    importReports: vi.fn(),
+    planImport: vi.fn(),
+    executeImport: vi.fn(),
+    cleanupHistory: vi.fn(),
+    previewImageCleanup: vi.fn(),
+    confirmImageCleanup: vi.fn(),
+    previewRename: vi.fn(),
+    previewRenameRecovery: vi.fn(),
+    confirmRename: vi.fn(),
+  },
   api: {} as DesktopApi,
   assistant: {} as AssistantApi,
   listen: vi.fn(),
@@ -20,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   prepareToClose: vi.fn(),
   cancelClose: vi.fn(),
 }));
+vi.mock('./operations', () => ({ operations: mocks.maintenance }));
 vi.mock('./bridge', () => ({ desktop: mocks.api }));
 vi.mock('./assistant', () => ({ assistant: mocks.assistant }));
 vi.mock('@tauri-apps/api/window', () => ({
@@ -135,9 +148,7 @@ test('search renders only the provided recent history, using text for untrusted 
   expect(html).not.toContain('<i>');
 });
 
-// These interaction cases also run with the optional Vitest DOM environment.
-// The regular Node suite above requires no browser or optional dependencies.
-if (typeof document !== 'undefined') {
+describe('desktop window interactions', () => {
   let root: Root;
   let element: HTMLDivElement;
   let requestClose: (event: { preventDefault: () => void }) => void;
@@ -207,11 +218,16 @@ if (typeof document !== 'undefined') {
     mocks.flushChat.mockResolvedValue(true);
     mocks.flushSchedule.mockResolvedValue(true);
     mocks.prepareToClose.mockResolvedValue(true);
+    mocks.maintenance.importReports.mockResolvedValue([]);
+    mocks.maintenance.cleanupHistory.mockResolvedValue([]);
     Object.assign(mocks.api, {
       listVaults: vi.fn().mockResolvedValue([a, b]),
       scan: vi.fn().mockResolvedValue({ directories: [], notes: [note], skipped: [] }),
       get: vi.fn().mockResolvedValue(null),
       batches: vi.fn().mockResolvedValue([]),
+      discardPreview: vi.fn().mockResolvedValue(undefined),
+      confirm: vi.fn(),
+      saveNote: vi.fn(),
       pickVault: vi.fn().mockResolvedValue(null),
       createVault: vi.fn().mockResolvedValue(b),
       search: vi.fn().mockResolvedValue([hit]),
@@ -605,6 +621,212 @@ if (typeof document !== 'undefined') {
     expect(mocks.prepareToClose).toHaveBeenCalledOnce();
     expect(mocks.cancelClose).toHaveBeenCalledOnce();
   });
+  test('first use offers a lazy copy flow that survives navigation, Escape, close and failed refresh', async () => {
+    const ops = mocks.maintenance;
+    const report = {
+      summary: {
+        notes: 1,
+        skipped: 0,
+        sourceFiles: 1,
+        copiedFiles: 1,
+        convertedLinks: 0,
+        sourceBytes: 7,
+        requiredBytes: 8,
+        availableBytes: 80,
+      },
+      diagnostics: [],
+    };
+    vi.mocked(mocks.api.listVaults).mockResolvedValueOnce([]).mockResolvedValue([b]);
+    ops.planImport.mockResolvedValue({
+      id: 'plan',
+      sourceName: '原库',
+      folderName: b.name,
+      destination: b.root,
+      report,
+    });
+    let publish!: () => void;
+    ops.executeImport.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          publish = () =>
+            resolve({
+              vault: b,
+              destination: b.root,
+              report,
+              warnings: ['未能完成图片登记，图片已保留在副本中。', 'internal warning'],
+            });
+        }),
+    );
+    await mount();
+    expect(ops.importReports).not.toHaveBeenCalled();
+    await click('导入 Obsidian 副本，保留原库不变');
+    await loaded();
+    await input('[data-focus]', b.name);
+    await click('选择目录并预检');
+    expect(ops.executeImport).not.toHaveBeenCalled();
+    await click('确认导入副本');
+    await key('Escape');
+    await key('k', { ctrlKey: true });
+    await key('n', { ctrlKey: true });
+    await click(get('[aria-label=清理无引用附件]'));
+    expect(get<HTMLButtonElement>('[aria-label=关闭设置]').disabled).toBe(true);
+    expect(ops.cleanupHistory).not.toHaveBeenCalled();
+    await close();
+    expect(mocks.destroy).not.toHaveBeenCalled();
+    await click('继续使用');
+    expect(ops.executeImport.mock.calls[0][1].signal.aborted).toBe(false);
+    vi.mocked(mocks.api.scan).mockRejectedValueOnce(new Error('internal'));
+    await act(async () => publish());
+    expect(element.textContent).toContain('图片已保留在副本中');
+    expect(element.textContent).toContain('未登记的图片不会纳入清理');
+    expect(element.textContent).toContain('列表尚未刷新');
+    expect(element.textContent).not.toContain('internal');
+    await click('打开知识库');
+    await loaded();
+    expect(get('[data-notes]').dataset.notes).toBe(b.id);
+    expect(ops.executeImport).toHaveBeenCalledOnce();
+  });
+
+  test('an image cleanup keeps its review through a close request and only retries a failed refresh', async () => {
+    const ops = mocks.maintenance;
+    vi.mocked(mocks.api.listVaults).mockResolvedValue([a]);
+    const image = { path: '图片/样本.png', bytes: 24, origin: 'paste' };
+    const preview = {
+      id: 'scan',
+      version: 'one',
+      vaultId: a.id,
+      candidates: [image],
+      retained: [],
+      blockers: [],
+    };
+    ops.previewImageCleanup
+      .mockResolvedValueOnce(preview)
+      .mockResolvedValue({ ...preview, id: 'check' });
+    let release!: () => void;
+    ops.confirmImageCleanup.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () =>
+            resolve({
+              id: 'clean',
+              vaultId: a.id,
+              items: [
+                {
+                  path: image.path,
+                  status: 'retained',
+                  error: { code: 'new', message: 'internal issue' },
+                },
+              ],
+            });
+        }),
+    );
+    await mount();
+    await click('偏好');
+    await loaded();
+    await click('清理无引用附件');
+    await loaded();
+    await advance();
+    await click(get('input[type=checkbox]'));
+    await click('移入回收站（1）');
+    await key('Escape');
+    await close();
+    await click('继续使用');
+    vi.mocked(mocks.api.scan).mockRejectedValueOnce(new Error('internal'));
+    await act(async () => release());
+    expect(element.textContent).toContain('已保留');
+    expect(element.textContent).toContain('未能核实本次操作的结果');
+    expect(element.textContent).not.toContain('internal');
+    await click('刷新目录');
+    expect(ops.confirmImageCleanup).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ previewId: 'scan', selected: [image.path] }),
+    );
+    expect(mocks.destroy).not.toHaveBeenCalled();
+  });
+
+  test('recovery uses only the original rename, keeps the window during refresh and returns to recovery', async () => {
+    const ops = mocks.maintenance;
+    const item = {
+      id: 'one',
+      vaultId: note.vaultId,
+      noteId: note.id,
+      path: '新名.md',
+      beforeVersion: 'one',
+      targetVersion: 'one',
+      status: 'pending',
+    };
+    const previous = { id: 'before', status: 'partial', previewId: 'rename-before', items: [item] };
+    mocks.api.batches = vi.fn().mockResolvedValue([previous]);
+    mocks.api.recoveryItems = vi.fn().mockResolvedValue([{ change: item, before: '正文' }]);
+    ops.previewRenameRecovery.mockResolvedValue({
+      id: 'rename-review',
+      version: 'fresh',
+      vaultId: note.vaultId,
+      noteId: note.id,
+      oldPath: note.path,
+      newPath: item.path,
+      items: [{ ...item, path: note.path, changes: 0, draft: false, before: '', after: '' }],
+      blockers: [],
+    });
+    ops.confirmRename.mockResolvedValue({
+      ...previous,
+      id: 'fixed',
+      previewId: 'rename-review',
+      status: 'completed',
+      items: [{ ...item, status: 'completed' }],
+    });
+    await mount();
+    await click('有未完成的写入，逐项核对');
+    await loaded();
+    await click('重新核对改名');
+    await loaded();
+    expect(ops.previewRenameRecovery).not.toHaveBeenCalled();
+    await click('核对未完成项');
+    expect(ops.previewRenameRecovery).toHaveBeenCalledExactlyOnceWith('before');
+    expect(ops.confirmRename).not.toHaveBeenCalled();
+    let rejectScan!: () => void;
+    vi.mocked(mocks.api.scan).mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectScan = () => reject(new Error('internal'));
+        }),
+    );
+    await click('确认改名');
+    await key('Escape');
+    await close();
+    await click('继续使用');
+    await act(async () => rejectScan());
+    expect(element.textContent).toContain('目录刷新失败');
+    expect(element.textContent).not.toContain('核对中断的改名');
+    vi.mocked(mocks.api.recoveryItems).mockResolvedValue([]);
+    await click('刷新目录');
+    expect(element.textContent).toContain('没有待核对的批次');
+    expect(ops.confirmRename).toHaveBeenCalledExactlyOnceWith(
+      'rename-review',
+      'fresh',
+      expect.any(String),
+    );
+    expect(ops.previewRename).not.toHaveBeenCalled();
+    expect(mocks.api.saveNote).not.toHaveBeenCalled();
+    expect(mocks.api.confirm).not.toHaveBeenCalled();
+    expect(mocks.destroy).not.toHaveBeenCalled();
+  });
+
+  test('recents reject a moved file even at the same version and require fresh catalog data', async () => {
+    mocks.api.get = vi.fn().mockResolvedValue([{ vaultId: note.vaultId, id: note.id }]);
+    const fresh = { ...note, path: '改名.md' };
+    vi.mocked(mocks.api.readNote).mockResolvedValue({ info: fresh, content: '' });
+    await mount();
+    await click('查找');
+    await click(get('[title="样本.md"]'));
+    expect(element.textContent).toContain('旧结果已失效');
+    expect(get('[data-notes]')).toBeNull();
+    vi.mocked(mocks.api.scan).mockResolvedValue({ notes: [fresh], directories: [], skipped: [] });
+    await click('刷新后重查');
+    await click(get('[title="改名.md"]'));
+    await loaded();
+    expect(get('[data-notes]').dataset.notes).toBe(note.id);
+    expect(mocks.api.search).not.toHaveBeenCalled();
+  });
   test('intercepts close synchronously, requires draft confirmation, then retains the editor on failed flush', async () => {
     await mount();
     await click('浏览');
@@ -625,4 +847,4 @@ if (typeof document !== 'undefined') {
     await click('保留草稿并退出');
     expect(mocks.destroy).toHaveBeenCalledOnce();
   });
-}
+});

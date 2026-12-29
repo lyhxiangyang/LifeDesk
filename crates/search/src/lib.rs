@@ -13,12 +13,12 @@ mod text;
 
 use serde::{Deserialize, Serialize};
 
-pub use index::SearchIndex;
+pub use index::{IndexedNote, SearchIndex};
 pub use links::{
     convert_wiki_links, parse_references, rewrite_links_on_rename, IssueKind, LinkIssue, Reference,
     ReferenceKind, ReferenceReport, RewriteReport,
 };
-pub use paths::VaultPaths;
+pub use paths::{markdown_path, VaultPaths};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {

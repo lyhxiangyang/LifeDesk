@@ -1695,9 +1695,16 @@ dependencies = [
 name = "lifedesk"
 version = "0.1.0"
 dependencies = [
+ "lifedesk-search",
+ "lifedesk-vault",
+ "rusqlite",
+ "rustix",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "local-desktop"
+description = "Open a native picker or operate on registered local IDs from the main window."
+commands.allow = ["desktop", "choose_vault", "backup_state", "paste_image", "search_notes", "cancel_search"]

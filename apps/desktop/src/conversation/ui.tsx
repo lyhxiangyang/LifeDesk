@@ -59,12 +59,12 @@ export function Button({ className = '', ...props }: ComponentProps<'button'>) {
 }
 
 export type Overlay =
-  'navigation' | 'history' | 'scope' | { delete: Thread } | { append: Append } | null;
+  'navigation' | 'history' | 'scope' | 'local' | { delete: Thread } | { append: Append } | null;
 export type View = {
   host: Host;
   session: ChatSession;
   state: ReturnType<ChatSession['snapshot']>;
-  summary: { exists: boolean; pending: number } | null;
+  summary: { exists: boolean; pending: number; written: number } | null;
   compact: boolean;
   home: boolean;
   sidebar: boolean;
@@ -99,7 +99,7 @@ export function Dialog({
       const first = close
         ? null
         : node.querySelector<HTMLElement>('button:enabled,input:enabled,[tabindex="0"]');
-      const target = first ?? node;
+      const target = node.querySelector<HTMLElement>('[data-initial]') ?? first ?? node;
       target.focus({ preventScroll: true });
     }
   }, [active]);
@@ -130,9 +130,14 @@ export function Dialog({
           if (e.key !== 'Tab') return;
           const nodes = Array.from(
             e.currentTarget.querySelectorAll<HTMLElement>(
-              'button:enabled,input:enabled,a[href],select:enabled,textarea:enabled,[tabindex="0"]',
+              'button:enabled,input:enabled,a[href],select:enabled,textarea:enabled,summary,[tabindex="0"]',
             ),
-          ).filter((n) => n.tabIndex >= 0 && n.getClientRects().length && !n.closest('[inert]'));
+          ).filter(
+            (n) =>
+              n.tabIndex >= 0 &&
+              n.getClientRects().length &&
+              !n.closest('[inert],details:not([open]) > :not(summary)'),
+          );
           const first = nodes[0],
             last = nodes.at(-1);
           if (!first || !last) {

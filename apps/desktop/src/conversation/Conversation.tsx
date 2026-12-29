@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { memorySummary } from '../organize/memory';
+import { conversationSummary } from './presentation';
 import { ChatSession } from './session';
 import { serviceFor } from './context';
 import { Continue, Header, Overview, Sidebar } from './Navigation';
@@ -10,11 +10,18 @@ import { Button, Dialog, type Overlay, type View } from './ui';
 import type { ConversationProps, Host, NoteConversationProps } from './types';
 import s from './chat.module.css';
 
-function Feedback({ view }: { view: View }) {
+export function Feedback({ view }: { view: View }) {
   const {
-    state: { loadFailed, notice, invalid, current },
+    state: { loadFailed, notice, invalid, current, panel, followUp },
+    host,
     session,
   } = view;
+  const note =
+    followUp &&
+    followUp !== 'memory' &&
+    host.catalogs[followUp.vaultId]?.notes.find(
+      (n) => n.id === followUp.id && n.vaultId === followUp.vaultId,
+    );
   const failed = useSyncExternalStore(
     session.journal.subscribe,
     session.journal.hasErrors,
@@ -41,9 +48,15 @@ function Feedback({ view }: { view: View }) {
           <Button onClick={() => setHidden(true)}>知道了</Button>
         </div>
       )}
-      {notice && (
+      {notice && !panel && (
         <div className={s.info} role="status">
-          {notice}
+          <span>{notice}</span>
+          {note ? (
+            <Button onClick={() => host.openNote(note)}>打开笔记</Button>
+          ) : (
+            followUp === 'memory' &&
+            !('note' in host) && <Button onClick={view.library}>查看记忆</Button>
+          )}
           <Button
             aria-label="关闭提示"
             onClick={() => session.notify(current.scope.conversationId, '')}
@@ -78,7 +91,11 @@ function Frame({ host }: { host: Host }) {
   const sidebar = !compact && !collapsed && (!docked || width >= 1130);
   const home = !single && !current.turns.length;
   const centered =
-    home && !compact && (!state.settings || !!serviceFor(state.settings, current, host));
+    home &&
+    !compact &&
+    !!host.vaults.length &&
+    !state.settingsFailed &&
+    (!state.settings || !!serviceFor(state.settings, current, host));
   const modal = !!overlay || !!panel || state.preparing;
   const wasModal = useRef(false);
 
@@ -108,7 +125,7 @@ function Frame({ host }: { host: Host }) {
   useEffect(() => {
     let ignore = false;
     if (host.active)
-      void memorySummary(host.api, id)
+      void conversationSummary(host.api, id)
         .then((next) => {
           if (!ignore) setMemory({ id, revision: memoryRevision, summary: next });
         })
@@ -188,6 +205,13 @@ function Frame({ host }: { host: Host }) {
         inert={!host.active || modal || state.deleting}
         onFocusCapture={(e) => {
           if (!modal) trigger.current = e.target;
+        }}
+        onClickCapture={(e) => {
+          // WebKit does not always focus buttons on pointer clicks.
+          if (!modal && e.target instanceof Element) {
+            const button = e.target.closest('button');
+            if (button) trigger.current = button;
+          }
         }}
       >
         {sidebar && <Sidebar view={view} />}

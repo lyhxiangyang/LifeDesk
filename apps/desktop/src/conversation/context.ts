@@ -26,6 +26,11 @@ export function outdated(thread: Thread, host: Host) {
   );
 }
 export function currentNote(host: Host, source: Source) {
+  if (
+    'note' in host &&
+    (host.note.info.vaultId !== source.vaultId || host.note.info.id !== source.docId)
+  )
+    return;
   const catalog = host.catalogs[source.vaultId];
   if (
     !catalog &&
@@ -307,16 +312,20 @@ export function complete(turn: Turn, plan: Plan, result: AssistantResult, host: 
     !result.text.trim()
   )
     throw { code: 'invalidResponse' };
+  // The native layer can skip a snippet or shorten its end. Claim each
+  // matched candidate once, in receipt order, even when two snippets overlap.
+  const unused = new Set(candidates);
   const used = result.notes.map((n) => {
-    const candidate = candidates.find(
-      (c) => sameDoc(c, n) && c.start <= n.start && n.end <= c.end && n.start < n.end,
+    if (!Number.isSafeInteger(n.start) || !Number.isSafeInteger(n.end) || n.start >= n.end)
+      throw { code: 'invalidResponse' };
+    const matches = candidates.filter(
+      (c) => unused.has(c) && sameDoc(c, n) && c.start === n.start && n.end <= c.end,
     );
+    const candidate = matches.find((c) => c.end === n.end) ?? matches[0];
     if (!candidate) throw { code: 'invalidResponse' };
+    unused.delete(candidate);
     return { ...candidate, ...ref(n) };
   });
-  const unused = candidates.filter(
-    (c) => !used.some((n) => sameDoc(c, n) && c.start <= n.start && c.end >= n.end),
-  );
   if ('note' in host && !used.length) throw { code: 'staleNote' };
   const partial =
     result.partialNote ??
@@ -338,6 +347,6 @@ export function complete(turn: Turn, plan: Plan, result: AssistantResult, host: 
       result.omitted > 0 ||
       request.memories.length > result.memories.length ||
       request.history.length > result.history.length ||
-      unused.length > 0,
+      unused.size > 0,
   };
 }

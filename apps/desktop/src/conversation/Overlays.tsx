@@ -4,6 +4,7 @@ import { deferred } from '../deferred';
 import { selectedIds, serviceFor } from './context';
 import { history } from './presentation';
 import { Sidebar, ThreadButton } from './Navigation';
+import { LocalNote } from './LocalNote';
 import { running } from './session';
 import { titleOf, type Thread } from './types';
 import { Button, Dialog, Icon, type Overlay, type View } from './ui';
@@ -58,7 +59,11 @@ function ScopePicker({ view }: { view: View }) {
             </label>
           );
         })}
-        {!host.vaults.length && <p className={s.description}>尚未打开知识库，可以直接提问。</p>}
+        {!host.vaults.length && (
+          <p className={s.description}>
+            {service ? '尚未打开知识库，可以直接提问。' : '尚未打开知识库。'}
+          </p>
+        )}
       </div>
       <div className={s.actions}>
         <Button
@@ -181,6 +186,7 @@ export function Popover({ view, overlay }: { view: View; overlay: NonNullable<Ov
   const close = () => {
     if (!deleting) show(null);
   };
+  if (overlay === 'local') return <LocalNote view={view} />;
   if (overlay === 'navigation')
     return (
       <Dialog active={host.active} label="导航" outer={s.scrim} className={s.drawer} close={close}>

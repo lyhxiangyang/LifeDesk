@@ -21,7 +21,7 @@ function VaultButtons({ view, host }: { view: View; host: ConversationProps }) {
       </Button>
       <Button onClick={() => open('new')}>
         <Icon name="add" />
-        新建库写作
+        新建知识库
       </Button>
     </div>
   );
@@ -161,13 +161,13 @@ export function Header({ view }: { view: View }) {
   } = view;
   const service = serviceFor(settings, current, host);
   const ids = selectedIds(current, host);
-  const serviceEntry = (
+  const serviceEntry = service && (
     <Button
       className={s.service}
-      title={service ? [service.name, service.model, service.account].join(' · ') : 'AI 服务设置'}
+      title={[service.name, service.model, service.account].join(' · ')}
       onClick={() => host.openSettings('services')}
     >
-      <span className={s.ellipsis}>{service?.name ?? (settings ? '设置模型' : 'AI 服务')}</span>
+      <span className={s.ellipsis}>{service.name}</span>
       <Icon name="down" />
     </Button>
   );
@@ -259,35 +259,37 @@ export function Header({ view }: { view: View }) {
 
 export function Overview({ view }: { view: View }) {
   const { host, home } = view;
-  if ('note' in host || view.compact) return null;
+  if ('note' in host || view.compact || !host.vaults.length) return null;
   const notes = host.recentNotes.slice(0, 2);
+  const showNotes =
+    notes.length > 0 || (home && !!serviceFor(view.state.settings, view.state.current, host));
+  if (!showNotes && (home || (!host.scheduleSummary && !host.compactScheduleSummary))) return null;
   return (
     <div className={home ? s.overview : s.strip}>
-      <div className={s.notes}>
-        <Button className={s.heading} onClick={() => host.onBrowse()}>
-          最近笔记
-        </Button>
-        {notes.map((n) => (
-          <Button
-            key={n.vaultId + '/' + n.id}
-            className={s.recentNote}
-            title={n.path}
-            onClick={() => host.openNote(n)}
-          >
-            <Icon name="file" />
-            <span className={s.ellipsis}>{fileName(n.path)}</span>
-            <span className={s.count}>{host.vaults.find((v) => v.id === n.vaultId)?.name}</span>
+      {showNotes && (
+        <div className={s.notes}>
+          <Button className={s.heading} onClick={() => host.onBrowse()}>
+            最近笔记
           </Button>
-        ))}
-        {!notes.length &&
-          (host.vaults.length ? (
+          {notes.map((n) => (
+            <Button
+              key={n.vaultId + '/' + n.id}
+              className={s.recentNote}
+              title={n.path}
+              onClick={() => host.openNote(n)}
+            >
+              <Icon name="file" />
+              <span className={s.ellipsis}>{fileName(n.path)}</span>
+              <span className={s.count}>{host.vaults.find((v) => v.id === n.vaultId)?.name}</span>
+            </Button>
+          ))}
+          {!notes.length && (
             <Button className={s.emptyAction} onClick={() => host.onBrowse()}>
               去工作区写笔记 <Icon name="right" />
             </Button>
-          ) : (
-            <VaultButtons host={host} view={view} />
-          ))}
-      </div>
+          )}
+        </div>
+      )}
       <div className={s.schedule} data-chat-density={home ? 'home' : 'compact'}>
         {(!home ? host.compactScheduleSummary : undefined) ?? host.scheduleSummary ?? (
           <Button className={s.heading} onClick={host.goSchedule}>
@@ -330,6 +332,7 @@ export function Welcome({ view }: { view: View }) {
     );
   const empty = !host.vaults.length;
   const configured = serviceFor(settings, current, host);
+  const hasHistory = view.state.others.some((t) => t.turns.length > 0);
   return (
     <div className={s.welcome}>
       <h2>{configured ? '想聊点什么？' : '今天想记录什么？'}</h2>
@@ -337,8 +340,10 @@ export function Welcome({ view }: { view: View }) {
         {empty
           ? '打开或新建知识库，开始在本机写作。'
           : configured
-            ? '提问、记录，或从上次的对话继续。'
-            : '查阅本机笔记，或继续之前的对话。'}
+            ? hasHistory
+              ? '提问、记录，或从上次的对话继续。'
+              : '向知识库提问，或记一条新知识。'
+            : '在下方输入内容，存为本地笔记。'}
       </p>
       {empty ? (
         <VaultButtons host={host} view={view} />

@@ -829,3 +829,135 @@ fn ten_thousand_notes_index_incrementally() {
     assert_eq!(app.index.status().count, 10_000);
     eprintln!("10k notes, scan {scan:?}, scan with index {initial:?}, unchanged scan {unchanged:?}, single save to verified hit {update:?}");
 }
+
+#[test]
+fn assistant_commands_share_startup_state_and_require_the_main_local_window() {
+    use std::sync::{mpsc, Arc};
+    use tauri::{ipc::InvokeResponse, Manager};
+
+    let (_f, desktop) = Fixture::open();
+    let host = Host::default();
+    let ready = host.ready.clone();
+    let app = handlers(mock_builder())
+        .manage(host)
+        .build(super::context())
+        .unwrap();
+    let view = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    let other = WebviewWindowBuilder::new(&app, "other", Default::default())
+        .build()
+        .unwrap();
+    let local = ipc("assistant_settings", json!({})).url;
+    view.navigate(local.clone()).unwrap();
+    other.navigate(local).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let webview: &tauri::Webview<_> = view.as_ref();
+    webview.clone().on_message(
+        ipc("assistant_settings", json!({})),
+        Box::new(move |_, _, result, _, _| tx.send(result).unwrap()),
+    );
+    assert!(rx.try_recv().is_err());
+    super::manage_services(app.handle(), &desktop);
+    assert!(Arc::ptr_eq(
+        &desktop.storage.vault,
+        &app.state::<Arc<lifedesk_vault::Vault>>()
+    ));
+    assert!(ready.set(Ok(desktop)).is_ok());
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_secs(5)).unwrap(),
+        InvokeResponse::Ok(_)
+    ));
+
+    // Every command is invoked with its real renderer payload. Invalid inputs
+    // stop before opening a dialog, touching credentials or contacting a service.
+    let request = json!({"requestId":"chat","purpose":"answer","serviceId":"absent","recipientId":"none",
+        "scope":{"conversationId":"c","vaultId":null,"docId":null,"vaultIds":[]},
+        "input":"查询","notes":[],"history":[],"memories":[]});
+    let commands = [
+        (
+            "assistant_settings",
+            json!({}),
+            Ok(json!({"services":[],"defaultServiceId":null,"bindings":[],"revision":"initial"})),
+        ),
+        (
+            "assistant_save_service",
+            json!({"service":{"id":null,"name":"本机测试","endpoint":"invalid","account":"sample",
+            "model":"text","stream":false,"price":null,"recipientId":null,"apiKey":null}}),
+            Err("invalidEndpoint"),
+        ),
+        (
+            "assistant_remove_service",
+            json!({"serviceId":"absent","recipientId":"none"}),
+            Err("unconfigured"),
+        ),
+        (
+            "assistant_set_routing",
+            json!({"routing":{"defaultServiceId":null,"bindings":[]},"revision":"stale"}),
+            Err("recipientChanged"),
+        ),
+        ("assistant_usage", json!({}), Ok(json!([]))),
+        (
+            "assistant_test",
+            json!({"serviceId":"absent","recipientId":"none","requestId":"probe"}),
+            Err("unconfigured"),
+        ),
+        (
+            "assistant_cancel",
+            json!({"requestId":"chat"}),
+            Ok(json!(false)),
+        ),
+        (
+            "assistant_send",
+            json!({"request":request,"channel":"__CHANNEL__:22"}),
+            Err("cancelled"),
+        ),
+    ];
+    for (name, args, expected) in commands {
+        let invoke = || ipc(name, args.clone());
+        assert!(
+            get_ipc_response(&other, invoke()).unwrap_err().is_string(),
+            "{name}"
+        );
+        let mut remote = invoke();
+        remote.url = "https://example.invalid".parse().unwrap();
+        assert!(
+            get_ipc_response(&view, remote).unwrap_err().is_string(),
+            "{name}"
+        );
+        let actual = get_ipc_response(&view, invoke());
+        match expected {
+            Ok(value) => assert_eq!(
+                actual.unwrap().deserialize::<Value>().unwrap(),
+                value,
+                "{name}"
+            ),
+            Err(code) => assert_eq!(actual.unwrap_err()["code"], code, "{name}"),
+        }
+    }
+    // Protect against a navigation that happened after IPC dispatch, too.
+    view.navigate("https://example.invalid".parse().unwrap())
+        .unwrap();
+    let denied = get_ipc_response(&view, ipc("assistant_settings", json!({}))).unwrap_err();
+    assert_eq!(denied["code"], "permissionDenied");
+}
+
+#[test]
+fn assistant_cannot_start_when_durable_state_failed() {
+    let host = Host::default();
+    assert!(host
+        .ready
+        .set(Err(super::error("busy", "只读保护")))
+        .is_ok());
+    let app = handlers(mock_builder())
+        .manage(host)
+        .build(super::context())
+        .unwrap();
+    let view = WebviewWindowBuilder::new(&app, "main", Default::default())
+        .build()
+        .unwrap();
+    assert_eq!(
+        get_ipc_response(&view, ipc("assistant_settings", json!({}))).unwrap_err()["code"],
+        "state"
+    );
+}

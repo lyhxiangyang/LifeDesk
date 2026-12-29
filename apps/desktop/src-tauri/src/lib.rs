@@ -1,3 +1,4 @@
+mod assistant;
 #[cfg(test)]
 mod command_tests;
 mod commands;
@@ -24,21 +25,55 @@ fn context<R: Runtime>() -> tauri::Context<R> {
 }
 
 fn handlers<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
-    builder.invoke_handler(tauri::generate_handler![
+    let dispatch: fn(tauri::ipc::Invoke<R>) -> bool = tauri::generate_handler![
         commands::desktop,
         commands::choose_vault,
         commands::backup_state,
         commands::paste_image,
         commands::search_notes,
         commands::cancel_search,
-    ])
+        assistant::assistant_settings,
+        assistant::assistant_save_service,
+        assistant::assistant_remove_service,
+        assistant::assistant_set_routing,
+        assistant::assistant_usage,
+        assistant::assistant_test,
+        assistant::assistant_send,
+        assistant::assistant_cancel,
+    ];
+    builder.invoke_handler(move |invoke| {
+        // State extraction happens before the command body. Early settings
+        // reads must wait for the shared store, without blocking the webview.
+        if invoke.message.command().starts_with("assistant_") {
+            let ready = invoke.message.webview_ref().state::<Host>().ready.clone();
+            if !matches!(ready.get(), Some(Ok(_))) {
+                tauri::async_runtime::spawn_blocking(move || match ready.wait() {
+                    Ok(_) => {
+                        dispatch(invoke);
+                    }
+                    Err(_) => invoke
+                        .resolver
+                        .reject(lifedesk_assistant::AssistantError::STATE),
+                });
+                return true;
+            }
+        }
+        dispatch(invoke)
+    })
+}
+
+fn manage_services<R: Runtime>(handle: &tauri::AppHandle<R>, desktop: &Desktop) {
+    let vault = desktop.storage.vault.clone();
+    handle.manage(assistant::AssistantState::new(vault.clone()));
+    handle.manage(vault);
 }
 
 fn local_page(url: &tauri::Url) -> bool {
     matches!(
         (url.scheme(), url.host_str(), url.port()),
         ("tauri", Some("localhost"), None) | ("http", Some("tauri.localhost"), None)
-    ) || (tauri::is_dev()
+    ) || (cfg!(debug_assertions)
+        && tauri::is_dev()
         && url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
         && url.port() == Some(1420))
@@ -76,7 +111,7 @@ pub fn run() {
                 });
                 match &result {
                     Ok(desktop) => {
-                        handle.manage(desktop.storage.vault.clone());
+                        manage_services(&handle, desktop);
                     }
                     Err(issue) => {
                         handle

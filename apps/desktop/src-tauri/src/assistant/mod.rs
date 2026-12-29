@@ -7,7 +7,7 @@ use lifedesk_assistant::{
 use lifedesk_vault::{StateArea, Vault};
 use serde_json::Value;
 use std::sync::Arc;
-use tauri::{async_runtime::spawn_blocking, ipc::Channel, State, WebviewWindow};
+use tauri::{async_runtime::spawn_blocking, ipc::Channel, Runtime, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
 const PREFIX: &str = "assistant.";
@@ -78,23 +78,18 @@ impl AssistantState {
         Self(Assistant::new(Arc::new(NativeStorage(vault))))
     }
 
-    fn client(&self, window: &WebviewWindow) -> Result<Assistant> {
+    fn client<R: Runtime>(&self, window: &WebviewWindow<R>) -> Result<Assistant> {
         let url = window
             .url()
             .map_err(|_| AssistantError::PERMISSION_DENIED)?;
-        let local = matches!(
-            (url.scheme(), url.host_str(), url.port()),
-            ("tauri", Some("localhost"), None) | ("http" | "https", Some("tauri.localhost"), None)
-        ) || (cfg!(debug_assertions)
-            && url.origin().ascii_serialization() == "http://127.0.0.1:1420");
-        if !local || window.label() != "main" {
+        if !crate::local_page(&url) || window.label() != "main" {
             return Err(AssistantError::PERMISSION_DENIED);
         }
         Ok(self.0.clone())
     }
 }
 
-fn confirm(window: &WebviewWindow, text: &str) -> bool {
+fn confirm<R: Runtime>(window: &WebviewWindow<R>, text: &str) -> bool {
     window
         .dialog()
         .message(text)
@@ -112,8 +107,8 @@ async fn background<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub async fn assistant_settings(
-    window: WebviewWindow,
+pub async fn assistant_settings<R: Runtime>(
+    window: WebviewWindow<R>,
     state: State<'_, AssistantState>,
 ) -> Result<Settings> {
     let client = state.client(&window)?;
@@ -121,8 +116,8 @@ pub async fn assistant_settings(
 }
 
 #[tauri::command]
-pub async fn assistant_save_service(
-    window: WebviewWindow,
+pub async fn assistant_save_service<R: Runtime>(
+    window: WebviewWindow<R>,
     state: State<'_, AssistantState>,
     service: SaveService,
 ) -> Result<Service> {
@@ -131,8 +126,8 @@ pub async fn assistant_save_service(
 }
 
 #[tauri::command]
-pub async fn assistant_remove_service(
-    window: WebviewWindow,
+pub async fn assistant_remove_service<R: Runtime>(
+    window: WebviewWindow<R>,
     state: State<'_, AssistantState>,
     service_id: String,
     recipient_id: String,
@@ -147,8 +142,8 @@ pub async fn assistant_remove_service(
 }
 
 #[tauri::command]
-pub async fn assistant_set_routing(
-    window: WebviewWindow,
+pub async fn assistant_set_routing<R: Runtime>(
+    window: WebviewWindow<R>,
     state: State<'_, AssistantState>,
     routing: Routing,
     revision: String,
@@ -159,8 +154,8 @@ pub async fn assistant_set_routing(
 }
 
 #[tauri::command]
-pub async fn assistant_usage(
-    window: WebviewWindow,
+pub async fn assistant_usage<R: Runtime>(
+    window: WebviewWindow<R>,
     state: State<'_, AssistantState>,
 ) -> Result<Vec<Usage>> {
     let client = state.client(&window)?;
@@ -168,8 +163,8 @@ pub async fn assistant_usage(
 }
 
 #[tauri::command]
-pub async fn assistant_test(
-    window: WebviewWindow,
+pub async fn assistant_test<R: Runtime>(
+    window: WebviewWindow<R>,
     state: State<'_, AssistantState>,
     request_id: String,
     service_id: String,
@@ -182,8 +177,8 @@ pub async fn assistant_test(
 }
 
 #[tauri::command]
-pub async fn assistant_send(
-    window: WebviewWindow,
+pub async fn assistant_send<R: Runtime>(
+    window: WebviewWindow<R>,
     state: State<'_, AssistantState>,
     request: AssistantRequest,
     channel: Channel<Delta>,
@@ -197,8 +192,8 @@ pub async fn assistant_send(
 }
 
 #[tauri::command]
-pub async fn assistant_cancel(
-    window: WebviewWindow,
+pub async fn assistant_cancel<R: Runtime>(
+    window: WebviewWindow<R>,
     state: State<'_, AssistantState>,
     request_id: String,
 ) -> Result<bool> {

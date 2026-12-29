@@ -292,7 +292,7 @@ export function ModelSettings({
   settings: Settings;
   vaults: VaultInfo[];
   scope: boolean;
-  reload: () => void;
+  reload: (message?: string) => void;
   select: (section: 'usage' | 'scope' | 'services') => void;
 }) {
   const [editing, setEditing] = useState<Service | 'new' | null>(null);
@@ -323,7 +323,16 @@ export function ModelSettings({
       setRemoving(null);
       reload();
     } catch (error) {
-      setNotice(serviceMessage(codeOf(error)));
+      const code = codeOf(error);
+      // Removing the old credential may fail after its routing was revoked.
+      if (code === 'credentialStore' || code === 'state' || code === 'recipientChanged') {
+        const current = await assistant.settings().catch(() => null);
+        if (current?.revision !== settings.revision) {
+          reload('服务配置已变化或无法核实，请重新核对。' + serviceMessage(code));
+          return;
+        }
+      }
+      setNotice(serviceMessage(code));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -392,7 +401,7 @@ export function ModelSettings({
         <p role="status" className={s.notice}>
           {notice}
           {!busy && (
-            <button className={s.link} onClick={reload}>
+            <button className={s.link} onClick={() => reload()}>
               重新加载
             </button>
           )}

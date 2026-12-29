@@ -18,6 +18,7 @@ const problems: Record<string, string> = {
   credentialMissing: '未找到凭据，请重新配置服务。',
   credentialStore: '无法读取系统凭据，请检查系统设置。',
   staleNote: '笔记已变化，请刷新并核对原文后重试。',
+  draftConflict: '本篇有未保存的编辑，请保存或核对草稿后再发送。',
   contextTooLarge: '内容超出服务的处理范围，请缩短输入或开始新对话。',
   noContext: '没有可用的正文，请先保存笔记。',
   invalidResponse: '没有收到有效回答。',

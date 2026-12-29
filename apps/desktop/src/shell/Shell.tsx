@@ -12,7 +12,6 @@ import type { NoteInfo } from '../bridge';
 import { Conversation, NoteConversation } from '../conversation';
 import { deferred } from '../deferred';
 import { HomeSchedule } from '../schedule/HomeSchedule';
-import type { WorkbenchHandle } from '../workbench';
 import type { ShellTools, ToolProps } from './extensions';
 import { useExit } from './Exit';
 import { recentNotes, type Library } from './library';
@@ -59,7 +58,7 @@ export function Shell({
   closing: RefObject<(() => void) | null>;
   tools: ShellTools;
 }) {
-  const { api, assistant } = operations;
+  const { api, assistant, workbench, withSavedDrafts } = operations;
   const state = useSyncExternalStore(library.subscribe, library.snapshot, library.snapshot);
   const { vaults, catalogs } = state;
   const recent = useMemo(() => recentNotes(state), [state]);
@@ -75,10 +74,8 @@ export function Shell({
   const [vaultError, setVaultError] = useState('');
   const [reviewed, setReviewed] = useState(false);
   const counter = useRef(0);
-  const workbench = useRef<WorkbenchHandle>(null);
   const finishVault = useRef<(() => void) | null>(null);
   const picking = useRef(false);
-  const maintenance = useRef(false);
 
   const batches = useResource(
     useCallback(
@@ -215,24 +212,6 @@ export function Shell({
 
   const shared = { api, vaults, catalogs, refresh, updated, openNote, openSettings };
   const navigation = { openVault, globalSearch, goSchedule };
-  const withSavedDrafts = useCallback(
-    async <T,>(task: () => Promise<T>) => {
-      if (maintenance.current || operations.hasBackground())
-        throw new Error('请等待当前操作完成。');
-      maintenance.current = true;
-      const editor = workbench.current;
-      return operations.run(async () => {
-        try {
-          if (editor && !(await editor.prepareToClose())) throw new Error('请先处理未保存的草稿。');
-          return await task();
-        } finally {
-          editor?.cancelClose();
-          maintenance.current = false;
-        }
-      });
-    },
-    [operations],
-  );
   const toolProps: ToolProps = {
     ...shared,
     onBrowse,

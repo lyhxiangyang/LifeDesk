@@ -161,6 +161,11 @@ if (typeof document !== 'undefined') {
     act(async () => {
       (typeof target === 'string' ? button(target) : target).click();
     });
+  async function loaded() {
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+  }
   async function key(key: string, options: KeyboardEventInit = {}) {
     await act(async () => {
       (document.activeElement ?? window).dispatchEvent(
@@ -216,6 +221,7 @@ if (typeof document !== 'undefined') {
     Object.assign(mocks.assistant, {
       settings: vi.fn().mockResolvedValue(settings),
       saveService: vi.fn().mockResolvedValue(service),
+      removeService: vi.fn().mockResolvedValue(undefined),
       cancel: vi.fn().mockResolvedValue(true),
       test: vi.fn(),
       setRouting: vi.fn().mockResolvedValue(settings),
@@ -295,6 +301,7 @@ if (typeof document !== 'undefined') {
     await key('k', { metaKey: true, isComposing: true });
     expect(get('[role=dialog]')).toBeNull();
     await key(',', { ctrlKey: true });
+    await loaded();
     const trigger = get('[aria-label="搜索所有知识库"]');
     trigger.focus();
     await click(trigger);
@@ -447,6 +454,27 @@ if (typeof document !== 'undefined') {
     await act(async () => fail({ code: 'cancelled' }));
     expect(element.textContent).toContain('已取消');
     expect(send).toHaveBeenCalledOnce();
+  });
+  test('removes obsolete service actions when credential cleanup fails after revocation', async () => {
+    await mount();
+    await click('偏好');
+    await loaded();
+    await click('模型服务');
+    await click('删除');
+    vi.mocked(mocks.assistant.removeService).mockRejectedValueOnce({ code: 'credentialStore' });
+    vi.mocked(mocks.assistant.settings).mockResolvedValue({
+      ...settings,
+      revision: 'removed',
+      services: [],
+    });
+    await click('确认删除');
+    expect(element.textContent).toContain('系统凭据库');
+    expect(element.textContent).toContain('尚未配置模型');
+    expect(element.textContent).not.toContain(service.name);
+    expect(
+      Array.from(element.querySelectorAll('button'), (item) => item.textContent),
+    ).not.toContain('测试连接');
+    expect(mocks.assistant.test).not.toHaveBeenCalled();
   });
   test('saves an independent binding only on confirmation with the current revision', async () => {
     await mount();

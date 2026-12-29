@@ -180,6 +180,7 @@ export function Settings({
 }: SettingsProps) {
   const { api, vaults, openNote, close } = toolProps;
   const models = useResource(useCallback(() => assistant.settings(), [assistant]));
+  const [serviceNotice, setServiceNotice] = useState('');
   const index = useIndex(api, state.scanning.length > 0);
   const [compact, setCompact] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -296,6 +297,11 @@ export function Settings({
           {section === 'shortcuts' && <Shortcuts />}
           {section === 'import' && Import && <Import {...toolProps} />}
           {section === 'attachments' && Cleanup && <Cleanup {...toolProps} />}
+          {serviceNotice && (section === 'scope' || section === 'services') && (
+            <p role="alert" className={s.notice}>
+              {serviceNotice}
+            </p>
+          )}
           {(section === 'scope' || section === 'services') &&
             (models.value ? (
               <ModelSettings
@@ -304,7 +310,10 @@ export function Settings({
                 settings={models.value}
                 vaults={vaults}
                 scope={section === 'scope'}
-                reload={models.reload}
+                reload={(message = '') => {
+                  setServiceNotice(message);
+                  models.reload();
+                }}
                 select={select}
               />
             ) : models.failed ? (

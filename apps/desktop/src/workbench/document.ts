@@ -31,6 +31,13 @@ export function explain(error: unknown) {
 
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+// Some desktop webviews omit randomUUID on a local application scheme.
+function newId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
 // One queue per (vault, note), including the draft journal. A save clears its
 // tab's journal on the native side, so a newer draft must follow that save.
 export class NoteSession {
@@ -71,7 +78,7 @@ export class NoteSession {
       (!draft && !disk)
     )
       throw new Error('文档身份不匹配');
-    this.tabId = draft?.tabId ?? crypto.randomUUID();
+    this.tabId = draft?.tabId ?? newId();
     this.stored = draft ?? null;
     this.restored = !!draft;
     this.baseline = draft?.baseVersion ?? disk!.info.version;
@@ -326,7 +333,7 @@ export class NoteSession {
           tabId: this.tabId,
           baseVersion,
           content,
-          operationId: crypto.randomUUID(),
+          operationId: newId(),
         });
         if (keyOf(disk.info) !== this.key || disk.content !== content) {
           throw { code: 'conflict' };

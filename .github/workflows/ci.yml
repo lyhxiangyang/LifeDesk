@@ -52,6 +52,12 @@ jobs:
         run: |
           node --test scripts/native-journey.test.mjs
           node scripts/native-journey.mjs --frames
+      - name: Verify chat, selective note writes and pending conclusions across restarts
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        timeout-minutes: 10
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: node scripts/native-journey.mjs --chat
       - name: Build the native client
         run: pnpm build --outputStyle=stream
       - name: Check release assets and executable for native IPC test code

@@ -2,6 +2,10 @@
 #[cfg(debug_assertions)]
 include!("../src/lib.rs");
 
+#[cfg(debug_assertions)]
+#[path = "native_journey/model.rs"]
+mod model;
+
 #[cfg(not(debug_assertions))]
 fn main() {
     panic!("This example requires a debug build");
@@ -14,7 +18,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 #[cfg(debug_assertions)]
 mod journey {
-    use super::{context, handlers, local_page, manage_services, Desktop, Host};
+    use super::{context, handlers, local_page, manage_services, model, Desktop, Host};
     use std::{
         borrow::Cow,
         collections::HashMap,
@@ -102,25 +106,34 @@ mod journey {
         second: String,
         morning: String,
         evening: String,
+        turns: [model::Turn; 2],
     }
 
-    fn open(home: &Path, phase: &str) -> Result<Desktop, Box<dyn Error>> {
-        let s: Sample = serde_json::from_str(SAMPLE)?;
+    fn open(home: &Path, phase: &str, s: &Sample) -> Result<Desktop, Box<dyn Error>> {
         let library = home.join("library");
         let root = home.join(&s.vault);
-        if phase == "write" {
+        let previous = match phase {
+            "restart" => Some("write"),
+            "review" => Some("chat"),
+            "commit" => Some("review"),
+            "resume" => Some("commit"),
+            _ => None,
+        };
+        if let Some(previous) = previous {
+            if !home.join(format!("{previous}.closed")).is_file()
+                || library.canonicalize()? != library
+                || !library.join("state.sqlite3").is_file()
+            {
+                return Err("Expected the prior process to finish".into());
+            }
+        } else {
             fs::create_dir(&library)?;
-        } else if !home.join("write.closed").is_file()
-            || library.canonicalize()? != library
-            || !library.join("state.sqlite3").is_file()
-        {
-            return Err("Expected a completed first run".into());
         }
         let desktop = Desktop::open(library)?;
-        if phase == "write" {
+        if previous.is_none() {
             desktop.register(home, Some(&s.vault))?;
-            fs::write(root.join(s.first), format!("{}\n", s.morning))?;
-            fs::write(root.join(s.second), format!("{}\n", s.evening))?;
+            fs::write(root.join(&s.first), format!("{}\n", s.morning))?;
+            fs::write(root.join(&s.second), format!("{}\n", s.evening))?;
         }
         let roots = desktop.storage.vault.list_vaults()?;
         if roots.len() != 1 || Path::new(&roots[0].root) != root || root.canonicalize()? != root {
@@ -173,21 +186,22 @@ mod journey {
     pub fn run() -> Result<(), Box<dyn Error>> {
         let args = env::args().skip(1).collect::<Vec<_>>();
         let frames = args.last().is_some_and(|a| a == "--frames");
+        let phase = ["write", "restart", "chat", "review", "commit", "resume"]
+            .into_iter()
+            .find(|p| args.first().is_some_and(|a| a == p))
+            .ok_or(USAGE)?;
+        let chat = !matches!(phase, "write" | "restart");
         if args.len() != 1 + usize::from(frames)
-            || !matches!(args[0].as_str(), "write" | "restart")
             || (frames
-                && (env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
+                && (chat
+                    || env::var("GITHUB_ACTIONS").as_deref() != Ok("true")
                     || env::var("RUNNER_ENVIRONMENT").as_deref() != Ok("github-hosted")))
         {
             return Err(USAGE.into());
         }
-        let phase = if args[0] == "write" {
-            "write"
-        } else {
-            "restart"
-        };
         let home = sandbox()?;
-        let desktop = open(&home, phase)?;
+        let sample = serde_json::from_str(SAMPLE)?;
+        let desktop = open(&home, phase, &sample)?;
         let mut context = context::<Wry>();
         context.set_assets(Box::new(Page::load(&home.join("page"))?));
         let config = context.config_mut();
@@ -211,7 +225,11 @@ mod journey {
         let script = format!("(()=>{{{driver}\njourney('{phase}',{frames},{SAMPLE});}})()");
         let profile = env::current_dir()?.join(format!("browser-{phase}"));
         let report = home.join(format!("{phase}.json"));
-        let builder = handlers(tauri::Builder::default());
+        let builder = if chat {
+            model::builder(phase, sample.turns)
+        } else {
+            handlers(tauri::Builder::default())
+        };
         #[cfg(target_os = "macos")]
         let builder = builder
             .enable_macos_default_menu(false)
@@ -226,7 +244,9 @@ mod journey {
             )
             .manage(Host::default())
             .setup(move |app| {
-                manage_services(app.handle(), &desktop);
+                if !chat {
+                    manage_services(app.handle(), &desktop);
+                }
                 let _ = app.state::<Host>().ready.set(Ok(desktop));
                 println!("{phase} · WebView {}", tauri::webview_version()?);
                 WebviewWindowBuilder::from_config(app, &main)?
@@ -258,6 +278,10 @@ mod journey {
                         requests.fetch_add(1, Ordering::Relaxed);
                     }
                     WindowEvent::Destroyed => {
+                        if chat && !window.state::<model::Script>().complete() {
+                            eprintln!("Unexpected number of model requests during {phase}");
+                            return;
+                        }
                         let count = requests.load(Ordering::Relaxed);
                         if let Err(error) =
                             fs::write(home.join(format!("{phase}.closed")), count.to_string())

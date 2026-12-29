@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import type { AssistantApi, SaveService, Service, Settings } from '../assistant';
+import { serviceLabel } from '../assistant/labels';
 import type { VaultInfo } from '../bridge';
-import { receiver, routingFor, validEndpoint } from './model';
+import { routingFor, validEndpoint } from './model';
 import { Icon, codeOf } from './ui';
 import s from '../App.module.css';
 
@@ -244,15 +245,19 @@ function RouteRow({
   const target = choice === 'default' ? settings.defaultServiceId : choice;
   const service = settings.services.find((item) => item.id === target);
   const label = vault?.name ?? '全局默认';
+  const description = useId();
   return (
     <div className={s.row}>
       <div className={s.flex}>
         <strong>{label}</strong>
-        {service && <small>{receiver(service)}</small>}
+        {service && (
+          <small id={description}>{serviceLabel(service, settings.services, true)}</small>
+        )}
         {choice === 'default' && !service && <small>全局默认未配置</small>}
       </div>
       <select
         aria-label={label + '的模型服务'}
+        aria-describedby={service ? description : undefined}
         disabled={busy}
         value={choice}
         onChange={(e) => setChoice(e.target.value)}
@@ -266,8 +271,8 @@ function RouteRow({
           <option value="">不使用默认服务</option>
         )}
         {settings.services.map((item) => (
-          <option key={item.id} value={item.id}>
-            {item.name} · {item.account} · {item.model}
+          <option key={item.id} value={item.id} title={serviceLabel(item, settings.services, true)}>
+            {serviceLabel(item, settings.services)}
           </option>
         ))}
       </select>
@@ -346,6 +351,7 @@ export function ModelSettings({
 
   async function test(service: Service) {
     if (pending.current) return;
+    const label = serviceLabel(service, settings.services);
     pending.current = true;
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
       byte.toString(16).padStart(2, '0'),
@@ -363,11 +369,11 @@ export function ModelSettings({
           usage.serviceId === service.id &&
           usage.recipientId === service.recipientId;
         setNotice(
-          service.name + ' · 连接测试' + serviceMessage(matches ? usage.status : 'invalidResponse'),
+          label + ' · 连接测试' + serviceMessage(matches ? usage.status : 'invalidResponse'),
         );
       }
     } catch (error) {
-      if (request.current === id) setNotice(service.name + ' · ' + serviceMessage(codeOf(error)));
+      if (request.current === id) setNotice(label + ' · ' + serviceMessage(codeOf(error)));
     } finally {
       if (request.current === id) {
         request.current = null;
@@ -395,6 +401,10 @@ export function ModelSettings({
     }
   }
   const actionsDisabled = busy || !!removing;
+  const cards = settings.services.map((service) => ({
+    service,
+    label: serviceLabel(service, settings.services),
+  }));
   return (
     <>
       {notice && (
@@ -477,13 +487,13 @@ export function ModelSettings({
           {!settings.services.length && (
             <p>尚未配置模型。可以继续在本机写作、查找笔记和管理历史。</p>
           )}
-          {settings.services.map((service) => (
-            <section key={service.id} className={s.group}>
-              <h3>{service.name}</h3>
+          {cards.map(({ service, label }) => (
+            <section key={service.id} className={s.group} aria-label={label}>
+              <h3>{label}</h3>
               <p>
                 {service.model} · {service.stream ? '流式' : '整段'} · 账户 {service.account}
               </p>
-              <p>接收地址　{service.endpoint}</p>
+              <p>接收地址　{validEndpoint(service.endpoint) ? service.endpoint : '地址不可用'}</p>
               {removing === service ? (
                 <div>
                   <p>删除此服务和系统凭据后，需要重新配置才能继续使用。</p>
@@ -492,6 +502,7 @@ export function ModelSettings({
                       取消
                     </button>
                     <button
+                      aria-label={'确认删除 ' + label}
                       disabled={busy}
                       onClick={() =>
                         void change(() => assistant.removeService(service.id, service.recipientId))
@@ -504,15 +515,24 @@ export function ModelSettings({
               ) : (
                 <div className={s.actions}>
                   {testing === service ? (
-                    <button onClick={() => void cancel()} disabled={stopping}>
+                    <button
+                      aria-label={(stopping ? '正在取消 ' : '取消测试 ') + label}
+                      onClick={() => void cancel()}
+                      disabled={stopping}
+                    >
                       {stopping ? '正在取消…' : '取消测试'}
                     </button>
                   ) : (
-                    <button disabled={actionsDisabled} onClick={() => void test(service)}>
+                    <button
+                      aria-label={'测试连接 ' + label}
+                      disabled={actionsDisabled}
+                      onClick={() => void test(service)}
+                    >
                       测试连接
                     </button>
                   )}
                   <button
+                    aria-label={'编辑 ' + label}
                     disabled={actionsDisabled}
                     onClick={() => {
                       setNotice('');
@@ -522,6 +542,7 @@ export function ModelSettings({
                     编辑
                   </button>
                   <button
+                    aria-label={'删除 ' + label}
                     disabled={actionsDisabled}
                     onClick={() => {
                       setNotice('');

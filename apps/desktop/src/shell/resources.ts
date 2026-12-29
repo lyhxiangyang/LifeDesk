@@ -1,15 +1,46 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { DesktopApi, IndexStatus } from '../bridge';
+
+// Completing a recovery releases the original plans but preserves the old
+// batch status as history. A disputed copy may remain for inspection only.
+export async function pendingBatches(api: Pick<DesktopApi, 'batches' | 'recoveryItems'>) {
+  const pending = [];
+  for (const batch of await api.batches()) {
+    if (batch.status === 'completed') continue;
+    const rename = !!batch.previewId?.startsWith('rename-');
+    let canResume = false;
+    let unreadable = false;
+    if (rename) {
+      try {
+        const items = await api.recoveryItems(batch.id);
+        if (!items.length) continue;
+        const target = batch.items[0];
+        canResume = items.some(
+          ({ change }) =>
+            target &&
+            change.id === target.id &&
+            change.noteId === target.noteId &&
+            change.vaultId === target.vaultId &&
+            change.path === target.path,
+        );
+      } catch {
+        unreadable = true;
+      }
+    }
+    pending.push({ batch, rename, canResume, unreadable });
+  }
+  return pending;
+}
 
 export function useResource<T>(load: () => Promise<T>) {
   const [serial, setSerial] = useState(0);
   const [value, setValue] = useState<T>();
   const [failed, setFailed] = useState(false);
-  function reload() {
+  const reload = useCallback(() => {
     setValue(undefined);
     setFailed(false);
     setSerial((v) => v + 1);
-  }
+  }, []);
   useEffect(() => {
     let current = true;
     void load().then(
@@ -25,6 +56,10 @@ export function useResource<T>(load: () => Promise<T>) {
     };
   }, [load, serial]);
   return { value, failed, reload };
+}
+
+export function usePendingBatches(api: DesktopApi) {
+  return useResource(useCallback(() => pendingBatches(api), [api]));
 }
 
 export function useIndex(api: DesktopApi, scanning: boolean) {

@@ -7,6 +7,7 @@ import type { WorkbenchHandle } from '../workbench';
 export class Operations {
   private pending = 0;
   private background = 0;
+  private tools = 0;
   private configuring?: Promise<unknown>;
   readonly workbench: { current: WorkbenchHandle | null } = { current: null };
   readonly api: DesktopApi;
@@ -65,7 +66,18 @@ export class Operations {
   }
 
   busy = () => this.pending > 0;
-  hasBackground = () => this.background > 0;
+  maintaining = () => this.tools > 0;
+  hasBackground = () => this.background > 0 || this.maintaining();
+  // A tool can issue several calls and check the journal or refresh the
+  // catalog between them. Keep the window open across the entire action.
+  runTool = async (task: () => Promise<void>) => {
+    ++this.tools;
+    try {
+      await this.track(task);
+    } finally {
+      --this.tools;
+    }
+  };
   run = <T>(task: () => Promise<T>) => this.track(task, true);
   private async configure<T>(task: () => Promise<T>) {
     if (this.configuring) throw { code: 'recipientChanged' };
@@ -82,7 +94,7 @@ export class Operations {
   // Publish queued edits before native preflight, then keep all tabs frozen
   // until the operation (including its final receipt) has settled.
   withSavedDrafts = async <T>(task: () => Promise<T>) => {
-    if (this.hasBackground())
+    if (this.background > 0)
       throw Object.assign(new Error('请等待当前操作完成。'), { code: 'busy' });
     const editor = this.workbench.current;
     return this.run(async () => {

@@ -76,6 +76,7 @@ impl Store {
         let id = identity(&file)?;
         let snapshot = read_snapshot(vault_id, note_id, &path, &dir, &mut file)?;
         if snapshot.info.version != binding.version || id != binding.identity {
+            self.check_interrupted(vault_id, &path)?;
             self.db.execute(
                 "UPDATE notes SET version=?1,identity=?2 WHERE id=?3",
                 params![snapshot.info.version, id, note_id],
@@ -106,6 +107,9 @@ impl Store {
         )?;
         if count == 0 {
             return Err(VaultError::draft());
+        }
+        if let Ok(note) = self.binding(&d.vault_id, &d.note_id) {
+            crate::cleanup::observe_pastes(&self.db, &d.vault_id, &note.path, &d.content)?;
         }
         Ok(())
     }
@@ -178,6 +182,7 @@ fn catalog_dir(
     dir: &Dir,
     prefix: &str,
     out: &mut Catalog,
+    reserved: &HashSet<String>,
 ) -> VaultResult<()> {
     if prefix.matches('/').count() >= MAX_DEPTH {
         return Err(VaultError::path());
@@ -186,6 +191,9 @@ fn catalog_dir(
     entries.sort();
     for entry in entries {
         let path = format!("{prefix}{}", entry.to_string_lossy());
+        if reserved.contains(&path) {
+            continue;
+        }
         let Some(name) = entry.to_str().filter(|s| component(s).is_ok()) else {
             out.skipped.push(path);
             continue;
@@ -193,7 +201,9 @@ fn catalog_dir(
         match dir.kind(name) {
             Ok(Some(Kind::Dir)) => {
                 let child = dir.child(name);
-                match child.and_then(|c| catalog_dir(db, vault, &c, &format!("{path}/"), out)) {
+                match child
+                    .and_then(|c| catalog_dir(db, vault, &c, &format!("{path}/"), out, reserved))
+                {
                     Ok(()) => out.directories.push(path),
                     Err(e) if e.code == "state" || e.code == "noSpace" => return Err(e),
                     Err(_) => out.skipped.push(path),
@@ -254,12 +264,19 @@ impl Vault {
     }
 
     pub fn scan(&self, vault_id: &str) -> VaultResult<Catalog> {
-        let mut store = self.store()?;
-        let root = store.root(vault_id)?;
+        self.store()?.scan(vault_id)
+    }
+}
+
+impl Store {
+    pub(crate) fn scan(&mut self, vault_id: &str) -> VaultResult<Catalog> {
+        let root = self.root(vault_id)?;
         let dir = root.dir()?;
         let mut catalog = Catalog::default();
-        let tx = store.db.transaction()?;
-        catalog_dir(&tx, vault_id, &dir, "", &mut catalog)?;
+        let reserved = self.interrupted_paths(vault_id)?;
+        catalog.skipped.extend(reserved.iter().cloned());
+        let tx = self.db.transaction()?;
+        catalog_dir(&tx, vault_id, &dir, "", &mut catalog, &reserved)?;
         catalog.directories.sort();
         // Only retire confirmed absences. An inaccessible branch is not a deletion.
         let seen: HashSet<&str> = catalog.notes.iter().map(|n| n.id.as_str()).collect();
@@ -305,7 +322,9 @@ impl Vault {
         tx.commit()?;
         Ok(catalog)
     }
+}
 
+impl Vault {
     pub fn create_directory(&self, vault_id: &str, path: &str) -> VaultResult<()> {
         let store = self.store()?;
         let (dir, name) = store.root(vault_id)?.new_parent(path)?;
@@ -375,7 +394,7 @@ fn image_extension(bytes: &[u8]) -> VaultResult<&'static str> {
     ))
 }
 
-fn image_bytes(root: &Root, path: &str) -> VaultResult<Vec<u8>> {
+pub(crate) fn image_bytes(root: &Root, path: &str) -> VaultResult<Vec<u8>> {
     let ext = path
         .rsplit_once('.')
         .ok_or_else(VaultError::path)?
@@ -432,11 +451,19 @@ impl Vault {
         let version = hash(bytes);
         let tmp = format!(".lifedesk-{}.tmp", new_id()?);
         let tx = store.db.transaction()?;
-        tx.execute(
-            "INSERT INTO images(vault_id,path,note_id,version,origin) VALUES (?1,?2,?3,?4,'paste')",
-            params![vault_id, path, note_id, version],
-        )?;
         let file_id = dir.stage(&tmp, bytes, None)?;
+        tx.execute(
+            "INSERT INTO images(vault_id,path,note_id,version,origin,identity,parent_id)
+             VALUES (?1,?2,?3,?4,'paste',?5,?6)",
+            params![
+                vault_id,
+                path,
+                note_id,
+                version,
+                file_id,
+                identity(&dir.handle)?
+            ],
+        )?;
         dir.verify(&tmp, &file_id, &version)?;
         if identity(&root.dir()?.checked_child("attachments")?.handle)? != identity(&dir.handle)? {
             return Err(VaultError::path());

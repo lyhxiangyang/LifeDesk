@@ -46,7 +46,7 @@ pub fn check_file(path: &Path) -> VaultResult<()> {
     }
 }
 
-fn local_directory(path: &Path) -> VaultResult<PathBuf> {
+pub(crate) fn local_directory(path: &Path) -> VaultResult<PathBuf> {
     if !path.is_absolute() || path.components().any(|part| part == Component::ParentDir) {
         return Err(unsafe_path());
     }
@@ -64,7 +64,16 @@ fn local_directory(path: &Path) -> VaultResult<PathBuf> {
             return Err(unsafe_path());
         }
     }
-    Ok(path.canonicalize()?)
+    let directory = path.canonicalize()?;
+    // An interrupted import is never a library, including through the
+    // ordinary Open dialog or a picker aimed at one of its subdirectories.
+    if directory.iter().filter_map(|s| s.to_str()).any(|s| {
+        let name = s.to_ascii_lowercase();
+        name.starts_with(".lifedesk-import-") && name.ends_with(".partial")
+    }) {
+        return Err(unsafe_path());
+    }
+    Ok(directory)
 }
 
 pub fn valid_name(name: &str) -> VaultResult<()> {

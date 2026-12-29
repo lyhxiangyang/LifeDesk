@@ -14,13 +14,22 @@
 //! pending or disputed changes, compare [Vault::recovery_items] with the
 //! current disk state and obtain a new confirmation.
 //!
+//! For user-initiated renames, call [Vault::preview_rename] and then
+//! [Vault::confirm_rename]. A partial move can be replanned with
+//! [Vault::preview_rename_recovery]. Use [Vault::register_imported_images]
+//! only for a newly imported copy. Image cleanup has separate preview and
+//! confirmation methods and requires a [RecycleBin]. Persist all open editor
+//! drafts and pause their changes while confirming either operation.
+//!
 //! Paths are root-relative, UTF-8 and slash-separated. Files above 32 MiB or
 //! paths deeper than 64 components are skipped, never truncated. The sole
 //! relative image resolver [Vault::read_note_image] also accepts parent
 //! segments when they remain within the selected root.
 
+mod cleanup;
 mod journal;
 mod library;
+mod maintenance;
 mod model;
 mod paths;
 #[cfg(unix)]
@@ -29,6 +38,8 @@ mod platform;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod platform;
+mod recycle;
+mod rename;
 mod state;
 mod writer;
 
@@ -39,13 +50,19 @@ use std::{
     sync::{Mutex, MutexGuard},
 };
 
+pub use cleanup::{CleanupItem, CleanupPreview, CleanupResult, ImageRegistration, ManagedImage};
+pub use maintenance::MaintenanceIssue;
 pub use model::*;
+pub use recycle::{RecycleBin, RecycleTarget, SystemRecycleBin};
+pub use rename::{RenameImpact, RenamePreview};
 
 pub struct Vault(Mutex<Store>);
 
 struct Store {
     db: rusqlite::Connection,
     previews: HashMap<String, writer::Proposal>,
+    renames: HashMap<String, rename::RenameProposal>,
+    cleanups: HashMap<String, CleanupPreview>,
     data_dir: PathBuf,
     #[cfg(test)]
     fault: Option<tests::Fault>,

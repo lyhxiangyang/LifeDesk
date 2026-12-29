@@ -2,13 +2,30 @@ import { getCurrentWindow, type Window as NativeWindow } from '@tauri-apps/api/w
 import { useEffect, useRef, useState } from 'react';
 import { assistant } from './assistant';
 import { desktop } from './bridge';
+import { deferred } from './deferred';
 import type { ShellTools } from './shell/extensions';
 import { Library } from './shell/library';
 import { Operations } from './shell/operations';
 import { Shell } from './shell/Shell';
 import styles from './App.module.css';
 
-const noTools: ShellTools = {};
+const maintenance: ShellTools = {
+  import: deferred(
+    '导入与副本',
+    async () => (await import('./maintenance/ImportTool')).ImportTool,
+    (p) => p.close(),
+  ),
+  cleanup: deferred(
+    '附件清理',
+    async () => (await import('./maintenance/CleanupTool')).CleanupTool,
+    (p) => p.close(),
+  ),
+  rename: deferred(
+    '重命名笔记',
+    async () => (await import('./maintenance/RenameTool')).RenameTool,
+    (p) => p.close(),
+  ),
+};
 
 interface Session {
   library: Library;
@@ -16,7 +33,7 @@ interface Session {
   native: NativeWindow;
 }
 
-export default function App({ tools = noTools }: { tools?: ShellTools }) {
+export default function App({ tools = maintenance }: { tools?: ShellTools }) {
   const [session, setSession] = useState<Session>();
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import type { Service } from '../assistant';
 import { conversationSummary } from './presentation';
 import { ChatSession } from './session';
 import { serviceFor } from './context';
@@ -82,6 +83,7 @@ function Frame({ host }: { host: Host }) {
   } | null>(null);
   const summary = memory?.id === id && memory.revision === memoryRevision ? memory.summary : null;
   const [collapsed, setCollapsed] = useState(false);
+  const [visibleService, setVisibleService] = useState<Service | null>(null);
   const [width, setWidth] = useState(1200);
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
@@ -216,14 +218,14 @@ function Frame({ host }: { host: Host }) {
       >
         {sidebar && <Sidebar view={view} />}
         <section className={s.main} aria-label={single ? '与本篇对话' : '知识库对话'}>
-          <Header view={view} />
+          <Header view={view} onVisibleService={setVisibleService} />
           <div className={s.body} key={id}>
             {centered ? (
               <div className={s.home}>
                 <div className={s.center}>
                   <h1>记一条新知识，或直接提问</h1>
                   <Feedback view={view} />
-                  <Composer view={view} centered />
+                  <Composer view={view} centered visibleService={visibleService} />
                   <div className={s.helper}>
                     发送仅进入对话历史，点「<strong>整理</strong>」确认后才修改笔记
                   </div>
@@ -236,7 +238,7 @@ function Frame({ host }: { host: Host }) {
                 <Transcript view={view} />
                 <div className={s.footer}>
                   <Feedback view={view} />
-                  <Composer view={view} centered={false} />
+                  <Composer view={view} centered={false} visibleService={visibleService} />
                 </div>
               </div>
             )}

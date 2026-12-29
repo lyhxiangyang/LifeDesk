@@ -14,15 +14,29 @@ use crate::{
 };
 
 const APPLICATION_ID: i32 = 0x4c445653;
-const VERSION: i32 = 1;
+const VERSION: i32 = 2;
 
-fn check_database(db: &Connection) -> VaultResult<()> {
+fn check_database(db: &Connection, expected: i32) -> VaultResult<()> {
     let application_id: i32 = db.pragma_query_value(None, "application_id", |row| row.get(0))?;
     let version: i32 = db.pragma_query_value(None, "user_version", |row| row.get(0))?;
     let check: String = db.pragma_query_value(None, "quick_check", |row| row.get(0))?;
-    if application_id != APPLICATION_ID || version != VERSION || check != "ok" {
+    if application_id != APPLICATION_ID || version != expected || check != "ok" {
         return Err(VaultError::state());
     }
+    Ok(())
+}
+
+fn backup(db: &Connection, dir: &Path, destination: &Path, version: i32) -> VaultResult<()> {
+    let tmp = NamedTempFile::new_in(dir)?;
+    db.backup(MAIN_DB, tmp.path(), None)?;
+    check_database(
+        &Connection::open_with_flags(tmp.path(), OpenFlags::SQLITE_OPEN_READ_ONLY)?,
+        version,
+    )?;
+    tmp.as_file().sync_all()?;
+    tmp.persist_noclobber(destination).map_err(|e| e.error)?;
+    #[cfg(unix)]
+    File::open(dir)?.sync_all()?;
     Ok(())
 }
 
@@ -45,11 +59,37 @@ fn open_state(directory: &Path, marker: &mut File) -> VaultResult<Connection> {
     if !exists {
         let tx = db.transaction()?;
         tx.execute_batch(include_str!("schema.sql"))?;
+        tx.execute_batch(include_str!("maintenance.sql"))?;
         tx.pragma_update(None, "application_id", APPLICATION_ID)?;
         tx.pragma_update(None, "user_version", VERSION)?;
         tx.commit()?;
+    } else if db.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))? == 1 {
+        check_database(&db, 1)?;
+        let pages: u64 = db.pragma_query_value(None, "page_count", |r| r.get(0))?;
+        let size: u64 = db.pragma_query_value(None, "page_size", |r| r.get(0))?;
+        let space = pages
+            .saturating_mul(size)
+            .saturating_mul(2)
+            .saturating_add(1024 * 1024);
+        if fs2::available_space(directory)? < space {
+            return Err(VaultError::space());
+        }
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| VaultError::state())?
+            .as_millis();
+        let destination = directory.join(format!(
+            "state-v1-{stamp}-{}.sqlite3",
+            crate::model::new_id()?
+        ));
+        backup(&db, directory, &destination, 1)?;
+        let tx = db.transaction()?;
+        tx.execute_batch(include_str!("maintenance.sql"))?;
+        tx.pragma_update(None, "user_version", VERSION)?;
+        check_database(&tx, VERSION)?;
+        tx.commit()?;
     }
-    check_database(&db)?;
+    check_database(&db, VERSION)?;
     if marker.metadata()?.len() == 0 {
         marker.write_all(b"LDVS")?;
         marker.sync_all()?;
@@ -74,6 +114,8 @@ impl Vault {
         let mut store = Store {
             db,
             previews: Default::default(),
+            renames: Default::default(),
+            cleanups: Default::default(),
             data_dir,
             #[cfg(test)]
             fault: None,
@@ -98,15 +140,7 @@ impl Vault {
         if store.roots()?.iter().any(|r| dir.starts_with(&r.info.root)) {
             return Err(VaultError::path());
         }
-        let tmp = NamedTempFile::new_in(&dir)?;
-        store.db.backup(MAIN_DB, tmp.path(), None)?;
-        check_database(&Connection::open_with_flags(
-            tmp.path(),
-            OpenFlags::SQLITE_OPEN_READ_ONLY,
-        )?)?;
-        tmp.as_file().sync_all()?;
-        tmp.persist_noclobber(destination).map_err(|e| e.error)?;
-        Ok(())
+        backup(&store.db, &dir, destination, VERSION)
     }
 
     /// Use credential references only. This is not a secret store.

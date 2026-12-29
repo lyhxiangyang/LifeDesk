@@ -132,3 +132,47 @@ test('does not overwrite unreadable local state', async () => {
   expect(await library.flush()).toBe(false);
   expect(put).not.toHaveBeenCalled();
 });
+
+test('a failed maintenance scan hides stale recents until an explicit successful refresh', async () => {
+  const scan = vi.fn<DesktopApi['scan']>().mockResolvedValue(catalog(first));
+  const library = make({ scan, listVaults: async () => [a] });
+  await library.start();
+  library.onViewed(first);
+  scan.mockRejectedValueOnce(new Error('internal'));
+  await expect(library.refreshChecked('a')).rejects.toThrow('刷新失败');
+  expect(recentNotes(library.snapshot())).toEqual([]);
+  const renamed = { ...first, path: '新文件名.md' };
+  scan.mockResolvedValueOnce(catalog(renamed));
+  await library.refreshChecked('a');
+  expect(recentNotes(library.snapshot())).toEqual([renamed]);
+});
+
+test('opening an imported copy checks both its registered ID and exact root and scans only that copy', async () => {
+  const scan = vi.fn<DesktopApi['scan']>().mockResolvedValue(catalog(second));
+  const listVaults = vi.fn<DesktopApi['listVaults']>().mockResolvedValue([a, b]);
+  const library = make({ listVaults, scan });
+  await expect(library.refreshChecked(undefined, { ...b, root: 'other' })).rejects.toThrow(
+    '刷新失败',
+  );
+  listVaults.mockRejectedValueOnce(new Error());
+  await expect(library.refreshChecked(undefined, b)).rejects.toThrow('刷新失败');
+  expect(library.snapshot().listError).toBe(true);
+  expect(scan).not.toHaveBeenCalled();
+  await library.refreshChecked(undefined, b);
+  expect(scan).toHaveBeenCalledExactlyOnceWith(b.id);
+  expect(library.snapshot().catalogs.b.notes).toEqual([second]);
+});
+
+test('a superseded maintenance scan is not a successful receipt', async () => {
+  const late = deferred<Catalog>();
+  const scan = vi
+    .fn<DesktopApi['scan']>()
+    .mockReturnValueOnce(late.promise)
+    .mockResolvedValue(catalog(first));
+  const library = make({ scan });
+  const old = library.refreshChecked('a');
+  await library.refreshChecked('a');
+  late.resolve(catalog());
+  await expect(old).rejects.toThrow('刷新失败');
+  expect(library.snapshot().catalogs.a.notes).toEqual([first]);
+});

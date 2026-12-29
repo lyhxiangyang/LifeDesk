@@ -961,3 +961,5 @@ fn assistant_cannot_start_when_durable_state_failed() {
         "state"
     );
 }
+
+mod operations;

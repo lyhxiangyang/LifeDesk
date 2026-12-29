@@ -1,3 +1,6 @@
+pub(crate) mod imports;
+mod maintenance;
+
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
@@ -21,12 +24,17 @@ pub struct Desktop {
     // Serialize publication and cache invalidation in the same order. Never
     // hold this lock while displaying a native dialog or waiting on search.
     writes: Mutex<Publications>,
+    // Keep root registration stable through a copy, without blocking regular
+    // note saves or holding the vault's database lock during file transfers.
+    registrations: Mutex<()>,
+    import: Mutex<Option<imports::Pending>>,
 }
 
 #[derive(Default)]
 struct Publications {
     paths: HashMap<String, HashMap<String, String>>,
     previews: HashMap<String, usize>,
+    maintenance: HashMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -163,6 +171,8 @@ impl Desktop {
             storage,
             index,
             writes: Mutex::default(),
+            registrations: Mutex::default(),
+            import: Mutex::default(),
         })
     }
 
@@ -173,6 +183,7 @@ impl Desktop {
     }
 
     pub fn register(&self, picked: &Path, child: Option<&str>) -> VaultResult<VaultInfo> {
+        let _roots = self.registration_guard()?;
         let _writes = self.writes()?;
         self.storage.register(picked, child)
     }
@@ -329,9 +340,18 @@ impl Desktop {
                 let mut writes = self.writes()?;
                 vault.discard_preview(&preview_id)?;
                 writes.previews.remove(&preview_id);
+                writes.maintenance.remove(&preview_id);
                 json(())
             }
             Command::Confirm { request } => {
+                if request.preview_id.starts_with("rename-")
+                    || request.preview_id.starts_with("cleanup-")
+                {
+                    return Err(error(
+                        "invalidInput",
+                        "请返回改名或图片清理页面重新核对并确认。",
+                    ));
+                }
                 let mut writes = self.writes()?;
                 let batch = vault.confirm(request)?;
                 if writes.previews.remove(&batch.preview_id).is_none() {

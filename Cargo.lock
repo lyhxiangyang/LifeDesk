@@ -1750,7 +1750,9 @@ dependencies = [
 name = "lifedesk"
 version = "0.1.0"
 dependencies = [
+ "getrandom 0.4.4",
  "lifedesk-assistant",
+ "lifedesk-importer",
  "lifedesk-search",
  "lifedesk-vault",
  "rusqlite",
@@ -1779,6 +1781,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "lifedesk-importer"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "lifedesk-search",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "unicase",
+ "unicode-normalization",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "lifedesk-search"
 version = "0.1.0"
 dependencies = [
@@ -1797,6 +1815,9 @@ version = "0.1.0"
 dependencies = [
  "fs2",
  "getrandom 0.4.4",
+ "lifedesk-search",
+ "objc2-foundation",
+ "percent-encoding",
  "rusqlite",
  "rustix",
  "serde",
@@ -1804,6 +1825,8 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "unicode-normalization",
+ "windows",
+ "windows-core",
  "windows-sys 0.61.2",
 ]
 

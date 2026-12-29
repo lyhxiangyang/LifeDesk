@@ -13,7 +13,7 @@ use crate::{
 
 pub(crate) struct Proposal {
     version: String,
-    plans: Vec<Plan>,
+    pub(crate) plans: Vec<Plan>,
 }
 
 fn validate(change: &Change) -> VaultResult<()> {
@@ -128,6 +128,7 @@ impl Vault {
                 tmp: format!(".lifedesk-{}.tmp", new_id()?),
                 staged_id: None,
                 issued: false,
+                rename: None,
             });
         }
         let id = new_id()?;
@@ -144,7 +145,10 @@ impl Vault {
     }
 
     pub fn discard_preview(&self, preview_id: &str) -> VaultResult<()> {
-        self.store()?.previews.remove(preview_id);
+        let mut store = self.store()?;
+        store.previews.remove(preview_id);
+        store.renames.remove(preview_id);
+        store.cleanups.remove(preview_id);
         Ok(())
     }
 
@@ -321,11 +325,15 @@ impl Store {
             tmp: format!(".lifedesk-{}.tmp", new_id()?),
             staged_id: None,
             issued: false,
+            rename: None,
         })
     }
 
-    fn preflight(&self, step: &Step) -> VaultResult<Target> {
+    fn preflight(&self, step: &Step, renaming: bool) -> VaultResult<Target> {
         let item = &step.item;
+        if !renaming {
+            self.check_interrupted(&item.vault_id, &item.path)?;
+        }
         let (dir, name) = step.parent(self)?;
         if dir.handle.metadata()?.permissions().readonly() {
             return Err(VaultError::readonly());
@@ -347,12 +355,39 @@ impl Store {
         let original =
             match &item.before_version {
                 Some(version) => {
-                    let binding = self.binding(&item.vault_id, &item.note_id)?;
-                    if binding.path != item.path
-                        || Some(&binding.identity) != step.plan.original_id.as_ref()
-                    {
-                        return Err(VaultError::conflict());
-                    }
+                    let original = step
+                        .plan
+                        .original_id
+                        .as_deref()
+                        .ok_or_else(VaultError::state)?;
+                    let name = step.source(&dir, name)?;
+                    let binding = match self.binding(&item.vault_id, &item.note_id) {
+                        Ok(binding)
+                            if binding.identity == original
+                                && (binding.path == item.path
+                                    || step
+                                        .plan
+                                        .rename
+                                        .as_ref()
+                                        .is_some_and(|m| m.old_path == binding.path)) =>
+                        {
+                            binding
+                        }
+                        // A newly discovered reference has no live binding yet.
+                        Err(e)
+                            if renaming
+                                && e.code == "notFound"
+                                && step.plan.rename.is_none()
+                                && self.note_at(&item.vault_id, &item.path)?.is_none() =>
+                        {
+                            crate::library::Binding {
+                                identity: original.into(),
+                                path: item.path.clone(),
+                                version: version.clone(),
+                            }
+                        }
+                        _ => return Err(VaultError::conflict()),
+                    };
                     let file = dir.regular(name, true)?;
                     if file.metadata()?.permissions().readonly() {
                         return Err(VaultError::readonly());
@@ -396,6 +431,10 @@ impl Store {
                 &dep.item.target_version,
             )?;
         }
+        self.recheck_file(step)
+    }
+
+    fn recheck_file(&self, step: &Step) -> VaultResult<()> {
         let (dir, name) = step.parent(self)?;
         if dir.handle.metadata()?.permissions().readonly() {
             return Err(VaultError::readonly());
@@ -410,6 +449,7 @@ impl Store {
                 &step.item.target_version,
             )?;
         }
+        let name = step.source(&dir, name)?;
         match (&step.plan.original_id, &step.item.before_version) {
             (Some(id), Some(version)) => {
                 if dir
@@ -449,14 +489,24 @@ impl Store {
         target: &Target,
     ) -> VaultResult<()> {
         let (dependencies, rest) = steps.split_at_mut(position);
-        let step = &mut rest[0];
+        let (step, later) = rest.split_first_mut().ok_or_else(VaultError::state)?;
         step.plan.issued = true;
-        self.mark_issued(id, position, step)?;
+        self.checkpoint_step(id, position, step)?;
         #[cfg(test)]
         self.inject("before", position)?;
         self.recheck(step, dependencies)?;
         #[cfg(test)]
         self.inject("race", position)?;
+        if let Some(movement) = &step.plan.rename {
+            movement.verify_scope(self, &self.batch(id)?)?;
+            // Staging and the full inventory check can be slow. Recheck
+            // every reserved participant before publishing the move.
+            for entry in later {
+                self.recheck_file(entry)?;
+            }
+            self.recheck_file(step)?;
+            movement.publish(self, step, &target.dir)?;
+        }
         if !step.unchanged() {
             let name = step
                 .item
@@ -473,14 +523,15 @@ impl Store {
         self.complete_step(id, position, step)
     }
 
-    fn execute(&mut self, id: &str, steps: &mut [Step]) -> VaultResult<BatchResult> {
+    pub(crate) fn execute(&mut self, id: &str, steps: &mut [Step]) -> VaultResult<BatchResult> {
         // Hold all original handles through staging and publication. Every
         // selected body must be written, synced and verified before the first
         // real note is changed. On error stop and report observed outcomes.
         let mut targets = Vec::with_capacity(steps.len());
+        let renaming = steps.first().is_some_and(|s| s.plan.rename.is_some());
         let mut failed = BTreeMap::new();
         for (i, step) in steps.iter().enumerate() {
-            match self.preflight(step) {
+            match self.preflight(step, renaming) {
                 Ok(target) => targets.push(target),
                 Err(error) => {
                     failed.insert(i, error);
@@ -498,6 +549,10 @@ impl Store {
                 #[cfg(test)]
                 self.inject("stage", i)?;
                 self.stage_step(step, target)?;
+                if renaming && !step.unchanged() {
+                    // The journal must identify unissued staged copies too.
+                    self.checkpoint_step(id, i, step)?;
+                }
             }
             for (i, target) in targets.iter().enumerate() {
                 position = i;
@@ -514,7 +569,7 @@ impl Store {
     }
 
     #[cfg(test)]
-    fn inject(&self, event: &str, position: usize) -> VaultResult<()> {
+    pub(crate) fn inject(&self, event: &str, position: usize) -> VaultResult<()> {
         if let Some(fault) = &self.fault {
             fault(event, position)?;
         }

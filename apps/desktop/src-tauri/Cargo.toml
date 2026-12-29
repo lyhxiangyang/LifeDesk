@@ -11,7 +11,9 @@ name = "lifedesk_lib"
 tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
+getrandom = "0.4"
 lifedesk-assistant = { path = "../../../crates/assistant" }
+lifedesk-importer = { path = "../../../crates/importer" }
 lifedesk-search = { path = "../../../crates/search" }
 lifedesk-vault = { path = "../../../crates/vault" }
 serde = { version = "1", features = ["derive"] }

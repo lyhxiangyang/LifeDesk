@@ -4,6 +4,8 @@ import type { Catalog, DesktopApi, NoteInfo, NoteSnapshot, VaultInfo } from '../
 export interface WorkbenchProps {
   api: DesktopApi;
   active: boolean;
+  visible?: boolean;
+  exiting?: boolean;
   vaults: VaultInfo[];
   catalogs: Record<string, Catalog>;
   request: { nonce: string; note: NoteInfo } | null;

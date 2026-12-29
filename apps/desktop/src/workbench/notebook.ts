@@ -19,7 +19,7 @@ export class Notebook {
   private listeners = new Set<() => void>();
   private version = 0;
   private navigation = 0;
-  private closing = false;
+  private closing: symbol | null = null;
   locked = false;
   left = '';
   right = '';
@@ -207,11 +207,14 @@ export class Notebook {
 
   async prepareToClose() {
     if (this.closing) return false;
-    this.closing = true;
+    const request = Symbol();
+    this.closing = request;
     const tabs = Array.from(this.tabs.values());
-    tabs.forEach((tab) => tab.hold(true));
+    tabs.forEach((tab) => tab.hold(true, 'flush'));
     const settled = await Promise.all(tabs.map((tab) => tab.settle()));
-    if (!this.closing || !settled.every(Boolean) || this.deleting.size) {
+    // A timed-out close must not resume or unlock a newer close or batch.
+    if (this.closing !== request) return false;
+    if (!settled.every(Boolean) || this.deleting.size) {
       this.cancelClose();
       return false;
     }
@@ -219,8 +222,8 @@ export class Notebook {
     this.notify();
     const revisions = tabs.map((tab) => tab.revision);
     const saved = await Promise.all(tabs.map((tab) => tab.flushDraft()));
+    if (this.closing !== request) return false;
     if (
-      !this.closing ||
       !saved.every(Boolean) ||
       tabs.some((tab, i) => tab.revision !== revisions[i] || tab.composing || tab.writing) ||
       Array.from(this.tabs.values()).some((tab) => !tabs.includes(tab) && tab.unsaved)
@@ -232,9 +235,10 @@ export class Notebook {
   }
 
   cancelClose() {
+    if (!this.closing) return;
     this.locked = false;
-    this.closing = false;
-    this.tabs.forEach((tab) => tab.hold(false));
+    this.closing = null;
+    this.tabs.forEach((tab) => tab.hold(false, 'flush'));
     this.notify();
   }
 }

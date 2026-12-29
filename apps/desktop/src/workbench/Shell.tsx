@@ -119,7 +119,7 @@ export function StatusBar({
   return (
     <footer className="wb-status">
       {status?.error ? (
-        <button className="wb-text" onClick={() => openSettings('vaults')}>
+        <button className="wb-text" onClick={() => openSettings('usage')}>
           检查本地索引
         </button>
       ) : status?.pending ? (

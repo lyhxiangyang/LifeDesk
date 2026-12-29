@@ -296,6 +296,21 @@ if (typeof document !== 'undefined') {
     expect(mocks.api.createVault).toHaveBeenCalledWith('乙库');
     expect(get('[data-notes]').dataset.notes).toBe('b');
   });
+  test('a missing keydown composition flag and repeated shortcuts cannot reset the chat', async () => {
+    await mount();
+    const draft = get('textarea');
+    const chat = get('[data-chat]');
+    const nonce = chat.dataset.nonce;
+    draft.focus();
+    draft.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    await key('n', { ctrlKey: true });
+    expect(chat.dataset.nonce).toBe(nonce);
+    draft.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    await key('n', { ctrlKey: true, repeat: true });
+    expect(chat.dataset.nonce).toBe(nonce);
+    await key('n', { ctrlKey: true });
+    expect(chat.dataset.nonce).not.toBe(nonce);
+  });
   test('respects composition and closes just the top dialog with focus restored', async () => {
     await mount();
     await key('k', { metaKey: true, isComposing: true });

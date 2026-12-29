@@ -61,7 +61,11 @@ export class NoteSession {
   private savingAfterComposition = false;
   private pastes = 0;
   private closed = false;
-  private held = false;
+  private holds = new Set<'tab' | 'exit' | 'flush'>();
+
+  private get held() {
+    return this.holds.size > 0;
+  }
 
   constructor(
     private readonly api: DocumentApi,
@@ -151,8 +155,9 @@ export class NoteSession {
     }, 1500);
   }
 
-  hold(held: boolean) {
-    this.held = held;
+  hold(held: boolean, reason: 'tab' | 'exit' | 'flush' = 'tab') {
+    if (held) this.holds.add(reason);
+    else this.holds.delete(reason);
     this.autoSave();
   }
 

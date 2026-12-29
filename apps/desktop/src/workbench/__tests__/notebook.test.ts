@@ -98,6 +98,26 @@ test('a failed save keeps the tab open and a failed journal blocks native close'
   expect(book.current).toBe(tab);
 });
 
+test('leaving nested window and tab confirmations resumes automatic saving only once', async () => {
+  const { api, updated } = setup();
+  const book = new Notebook(api, updated);
+  const tab = (await book.open(snapshot().info))!;
+  tab.edit('仍在核对');
+  tab.hold(true);
+  tab.hold(true, 'exit');
+  expect(await book.prepareToClose()).toBe(true);
+  book.cancelClose();
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(api.putDraft).toHaveBeenCalled();
+  expect(api.saveNote).not.toHaveBeenCalled();
+  tab.hold(false, 'exit');
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(api.saveNote).not.toHaveBeenCalled();
+  tab.hold(false);
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(api.saveNote).toHaveBeenCalledTimes(1);
+});
+
 test('native close waits for IME, then freezes the latest draft until cancelled', async () => {
   const { api, updated } = setup();
   const book = new Notebook(api, updated);
@@ -262,4 +282,22 @@ test('failed explicit deletion leaves the recovery entry intact', async () => {
   await expect(book.discard(draft)).rejects.toMatchObject({ code: 'state' });
   expect(book.pending).toEqual([draft]);
   expect((await book.open(snapshot().info, draft))?.value).toBe(draft.content);
+});
+
+test('cancelling a slow close cannot unlock or complete a later batch', async () => {
+  const { api, updated } = setup();
+  const book = new Notebook(api, updated);
+  const tab = (await book.open(snapshot().info))!;
+  const old = deferred<boolean>();
+  vi.spyOn(tab, 'flushDraft').mockReturnValueOnce(old.promise);
+  const first = book.prepareToClose();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(book.locked).toBe(true);
+  book.cancelClose();
+  expect(await book.prepareToClose()).toBe(true);
+  old.resolve(false);
+  expect(await first).toBe(false);
+  expect(book.locked).toBe(true);
+  book.cancelClose();
+  expect(book.locked).toBe(false);
 });

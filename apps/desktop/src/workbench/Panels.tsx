@@ -7,11 +7,12 @@ import { createPath, parentOf } from './paths';
 import type { Location, WorkbenchProps } from './types';
 
 export type Panel =
-  | { type: 'create'; location: Location; folder?: boolean; copy?: string }
+  | { type: 'create'; location: Location; folder?: boolean; copy?: string; name?: string }
   | { type: 'close' | 'review' | 'links'; tab: NoteSession }
   | { type: 'drafts' };
 
 interface PanelProps extends Pick<WorkbenchProps, 'api' | 'catalogs' | 'vaults'> {
+  active: boolean;
   panel: Panel;
   book: Notebook;
   cancel: () => void;
@@ -30,7 +31,6 @@ export function Panels(props: PanelProps) {
   const [links, setLinks] = useState<NoteInfo[]>();
   const [reload, setReload] = useState(0);
   const [folder, setFolder] = useState(panel.type === 'create' && !!panel.folder);
-  const [name, setName] = useState('');
   const [target, setTarget] = useState<Location>(() => {
     if (panel.type !== 'create') return { vaultId: '', path: '' };
     const { vaultId, path } = panel.location;
@@ -111,7 +111,7 @@ export function Panels(props: PanelProps) {
 
   function show(title: string, content: ReactNode, actions?: ReactNode, wide = false) {
     return (
-      <Dialog title={title} wide={wide} busy={busy} close={cancel}>
+      <Dialog title={title} active={props.active} wide={wide} busy={busy} close={cancel}>
         <div className="wb-dialog-content">
           {tab && <p className="wb-muted">{label(tab.info)}</p>}
           {content}
@@ -123,6 +123,7 @@ export function Panels(props: PanelProps) {
   }
 
   if (panel.type === 'create') {
+    const name = panel.name ?? '';
     const copying = panel.copy !== undefined;
     const path = createPath(target.path, name, folder);
     const submit = async () => {
@@ -139,6 +140,7 @@ export function Panels(props: PanelProps) {
     return (
       <Dialog
         title={copying ? '草稿另存为' : folder ? '新建文件夹' : '新建笔记'}
+        active={props.active}
         busy={busy}
         close={cancel}
       >
@@ -194,7 +196,7 @@ export function Panels(props: PanelProps) {
                 value={name}
                 placeholder={folder ? '输入名称' : '自动添加 .md 扩展名'}
                 onChange={(e) => {
-                  setName(e.target.value);
+                  replace({ ...panel, name: e.target.value });
                   setError('');
                 }}
               />

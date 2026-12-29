@@ -76,6 +76,7 @@ export function Shell({
   const counter = useRef(0);
   const finishVault = useRef<(() => void) | null>(null);
   const picking = useRef(false);
+  const composingTarget = useRef<EventTarget | null>(null);
 
   const batches = useResource(
     useCallback(
@@ -191,24 +192,25 @@ export function Shell({
         event.defaultPrevented ||
         event.altKey ||
         event.shiftKey ||
-        event.repeat ||
+        event.target === composingTarget.current ||
         composing(event)
       )
         return;
       if (!event.metaKey && !event.ctrlKey) return;
-      if (event.target instanceof Element && event.target.closest('dialog[open]')) return;
       const key = event.key.toLowerCase();
       if (key !== 'k' && key !== 'n' && key !== ',') return;
       event.preventDefault();
       event.stopPropagation();
-      if (modal || exit) return;
+      if (modal || exit || event.repeat || document.querySelector('dialog[open]')) return;
+      // Conversation overlays own the current action, including pending writes.
+      if (!section && document.querySelector('[aria-modal="true"]')) return;
       if (key === 'k') globalSearch();
       if (key === 'n') newChat();
       if (key === ',') openSettings();
     }
     window.addEventListener('keydown', shortcut, true);
     return () => window.removeEventListener('keydown', shortcut, true);
-  }, [globalSearch, newChat, openSettings, modal, exit]);
+  }, [globalSearch, newChat, openSettings, modal, exit, section]);
 
   const shared = { api, vaults, catalogs, refresh, updated, openNote, openSettings };
   const navigation = { openVault, globalSearch, goSchedule };
@@ -224,7 +226,19 @@ export function Shell({
   const notice =
     state.listError || state.unavailable.length > 0 || state.recentError || needsReview;
   return (
-    <main className={s.app} data-mac={mac}>
+    <main
+      className={s.app}
+      data-mac={mac}
+      onCompositionStartCapture={(e) => {
+        composingTarget.current = e.target;
+      }}
+      onCompositionEndCapture={() => {
+        composingTarget.current = null;
+      }}
+      onBlurCapture={(e) => {
+        if (e.target === composingTarget.current) composingTarget.current = null;
+      }}
+    >
       <div className={s.background} inert={blocked} hidden={!!section}>
         {notice && (
           <div className={s.banner} role="status">
@@ -260,6 +274,8 @@ export function Shell({
           <div className={s.route} hidden={route !== 'notes'} inert={!activeNotes}>
             <Workbench
               ref={workbench}
+              visible={route === 'notes'}
+              exiting={!!exit}
               {...shared}
               {...navigation}
               active={activeNotes}

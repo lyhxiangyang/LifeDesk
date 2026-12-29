@@ -124,10 +124,7 @@ export async function closeSafely(
       notes,
       ...flush.map((save) => Promise.resolve().then(save)),
     ]);
-    if (expired) {
-      if (current()) workbench?.cancelClose();
-      return 'timeout';
-    }
+    if (expired || !current()) return 'timeout';
     if (saved.status === 'rejected' || !saved.value) return 'notes';
     if (other.some((result) => result.status === 'rejected' || !result.value)) return 'state';
     return busy() ? 'pending' : null;

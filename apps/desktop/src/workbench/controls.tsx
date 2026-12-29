@@ -65,6 +65,7 @@ export function Dialog({
   wide = false,
   drawer = false,
   busy = false,
+  active = true,
 }: {
   title: string;
   children: ReactNode;
@@ -72,15 +73,17 @@ export function Dialog({
   wide?: boolean;
   drawer?: boolean;
   busy?: boolean;
+  active?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const label = useId();
   useLayoutEffect(() => {
+    if (!active) return;
     const element = ref.current!;
     element.showModal();
     element.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
     return () => element.close();
-  }, []);
+  }, [active]);
   return (
     <dialog
       ref={ref}

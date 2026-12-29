@@ -76,6 +76,10 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
       () => ({
         hasUnsaved: (vaultId, noteId) => book.hasUnsaved(vaultId, noteId) || busy.current,
         async prepareToClose() {
+          if (panel?.type === 'create' && panel.name) {
+            setNotice('请先完成新建或取消操作，再退出。');
+            return false;
+          }
           if (!busy.current && (await book.prepareToClose())) {
             if (!busy.current) return true;
             book.cancelClose();
@@ -85,12 +89,19 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
         },
         cancelClose: () => book.cancelClose(),
       }),
-      [book],
+      [book, panel],
     );
 
     useEffect(() => {
       latest.current.onDirtyChange?.(dirty);
     }, [dirty]);
+    useLayoutEffect(() => {
+      if (!props.exiting) return;
+      // Waiting at the exit confirmation must not turn a draft into a file write.
+      const tabs = Array.from(book.tabs.values());
+      tabs.forEach((tab) => tab.hold(true, 'exit'));
+      return () => tabs.forEach((tab) => tab.hold(false, 'exit'));
+    }, [book, props.exiting]);
     useEffect(() => {
       book.tabs.forEach((tab) => tab.hold(false));
       return () =>
@@ -383,7 +394,7 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
           !root.current?.contains(target)
         )
           return;
-        if (chat && event.key === 'Escape') {
+        if (chat && event.key === 'Escape' && !root.current?.querySelector('[aria-modal="true"]')) {
           setChat(null);
           return;
         }
@@ -395,17 +406,17 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
           switchSide();
           return;
         }
-        if (!event.ctrlKey && !event.metaKey) return;
+        if ((!event.ctrlKey && !event.metaKey) || event.altKey) return;
         const key = event.key.toLowerCase();
+        if ((event.shiftKey && key !== 'tab') || !['w', 's', 'tab'].includes(key)) return;
+        event.preventDefault();
+        if (event.repeat) return;
         if (key === 's') {
-          event.preventDefault();
           if (tab.problem) setPanel({ type: 'review', tab });
           else void tab.save();
         } else if (key === 'w') {
-          event.preventDefault();
           closeTab(tab);
         } else if (key === 'tab') {
-          event.preventDefault();
           const tabs = Array.from(book.tabs.values());
           navigate(
             tabs[(tabs.indexOf(tab) + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length].info,
@@ -460,7 +471,12 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
     };
 
     return (
-      <div className="wb-root" ref={root} hidden={!active} inert={!active || book.locked}>
+      <div
+        className="wb-root"
+        ref={root}
+        hidden={!(props.visible ?? active)}
+        inert={!active || book.locked}
+      >
         <Header
           {...props}
           expanded={directoryVisible || drawer}
@@ -589,8 +605,9 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
             {directory}
           </Dialog>
         )}
-        {active && panel && (
+        {panel && (
           <Panels
+            active={active}
             key={panel.type}
             panel={panel}
             book={book}

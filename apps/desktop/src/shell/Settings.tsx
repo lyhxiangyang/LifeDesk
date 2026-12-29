@@ -4,7 +4,7 @@ import type { Library } from './library';
 import type { ShellTools, ToolProps } from './extensions';
 import { ModelSettings } from './ModelSettings';
 import { Recovery } from './Recovery';
-import { useIndex, useResource } from './resources';
+import { useIndex, useResource, type usePendingBatches } from './resources';
 import { UsagePanel } from './UsagePanel';
 import { Icon, mac, shortcut } from './ui';
 import s from '../App.module.css';
@@ -16,6 +16,9 @@ interface SettingsProps {
   assistant: AssistantApi;
   toolProps: ToolProps;
   tools: ShellTools;
+  busy: boolean;
+  batches: ReturnType<typeof usePendingBatches>;
+  recoverRename?: (batchId: string) => void;
   state: ReturnType<Library['snapshot']>;
   openVault: (mode: 'new' | 'open') => Promise<void>;
   newChat: () => void;
@@ -88,8 +91,14 @@ function Vaults({
   state,
   toolProps,
   openVault,
-}: Pick<SettingsProps, 'state' | 'toolProps' | 'openVault'>) {
+  select,
+  tools,
+}: Pick<SettingsProps, 'state' | 'toolProps' | 'openVault' | 'select' | 'tools'>) {
   const { vaults, catalogs, scanning, unavailable } = state;
+  function refresh(id?: string) {
+    // The vault list displays listError and unavailable next to the retry.
+    void toolProps.refresh(id).catch(() => {});
+  }
   return (
     <>
       <div className={s.actions}>
@@ -97,11 +106,12 @@ function Vaults({
           打开知识库
         </button>
         <button onClick={() => void openVault('new')}>新建知识库</button>
-        <button disabled={!!scanning.length} onClick={() => void toolProps.refresh()}>
+        {tools.import && <button onClick={() => select('import')}>导入 Obsidian 副本</button>}
+        <button disabled={!!scanning.length} onClick={() => refresh()}>
           刷新全部
         </button>
       </div>
-      {!vaults.length && <p>尚未添加知识库。可选择已有 Markdown 文件夹，或在本机新建一个空库。</p>}
+      <p>打开已有文件夹后，编辑会写回原目录。{tools.import && '想保持原库不变，请导入副本。'}</p>
       {state.listError && <p role="alert">暂时无法更新知识库列表，请重试。</p>}
       {vaults.map((v) => {
         const catalog = catalogs[v.id];
@@ -121,7 +131,7 @@ function Vaults({
                   : catalog
                     ? catalog.notes.length + ' 篇'
                     : ''}
-              <button disabled={loading} onClick={() => void toolProps.refresh(v.id)}>
+              <button disabled={loading} onClick={() => refresh(v.id)}>
                 {failed ? '重试' : '刷新'}
               </button>
               <button onClick={() => toolProps.onBrowse(v.id)}>浏览</button>
@@ -172,6 +182,9 @@ export function Settings({
   state,
   tools,
   toolProps,
+  busy,
+  batches,
+  recoverRename,
   openVault,
   newChat,
   globalSearch,
@@ -208,7 +221,7 @@ export function Settings({
     !index.rebuilding;
   return (
     <div className={s.settings} data-compact={compact}>
-      <header className={s.toolbar}>
+      <header className={s.toolbar} inert={busy}>
         {mac && (
           <div className={s.brand}>
             <Icon name="logo" size={17} />
@@ -244,7 +257,7 @@ export function Settings({
         </button>
       </header>
       <div className={s.panes}>
-        <nav className={s.sidebar} aria-label="设置导航">
+        <nav className={s.sidebar} aria-label="设置导航" inert={busy}>
           <h2>
             <Icon name="settings" size={18} />
             设置
@@ -278,6 +291,7 @@ export function Settings({
             </h1>
             <select
               className={s.mobile}
+              disabled={busy}
               aria-label="设置分类"
               value={section}
               onChange={(e) => select(sectionFor(e.target.value, tools))}
@@ -288,12 +302,12 @@ export function Settings({
                 </option>
               ))}
             </select>
-            <button className={s.icon} onClick={close} aria-label="关闭设置">
+            <button className={s.icon} onClick={close} disabled={busy} aria-label="关闭设置">
               <Icon name="close" size={14} />
             </button>
           </div>
           {section === 'general' && <General {...{ state, tools, select, service }} />}
-          {section === 'vaults' && <Vaults {...{ state, toolProps, openVault }} />}
+          {section === 'vaults' && <Vaults {...{ state, toolProps, openVault, select, tools }} />}
           {section === 'shortcuts' && <Shortcuts />}
           {section === 'import' && Import && <Import {...toolProps} />}
           {section === 'attachments' && Cleanup && <Cleanup {...toolProps} />}
@@ -324,10 +338,12 @@ export function Settings({
               <p>读取中…</p>
             ))}
           {section === 'usage' && <UsagePanel {...{ assistant, index }} settings={models.value} />}
-          {section === 'backup' && <Recovery {...{ api, vaults, openNote }} />}
+          {section === 'backup' && (
+            <Recovery {...{ api, vaults, openNote, batches, recoverRename }} />
+          )}
         </div>
       </div>
-      <footer className={s.status}>
+      <footer className={s.status} inert={busy}>
         {indexed ? (
           <>
             <Icon name="status" size={6} />

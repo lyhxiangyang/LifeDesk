@@ -1,4 +1,4 @@
-import type { DesktopApi, Draft, NoteInfo, NoteSnapshot } from '../bridge';
+import type { BatchResult, DesktopApi, Draft, NoteInfo, NoteSnapshot } from '../bridge';
 import { keyOf, NoteSession, type DocumentApi } from './document';
 
 type NotebookApi = DocumentApi & Pick<DesktopApi, 'listDrafts'>;
@@ -47,6 +47,17 @@ export class Notebook {
   }
   get split() {
     return !!this.right;
+  }
+
+  async syncRename(batch: BatchResult) {
+    if (!batch.previewId.startsWith('rename-')) throw new Error('无法核实改名记录。');
+    const checks = [];
+    for (const item of batch.items) {
+      if (item.status !== 'completed') continue;
+      const tab = this.tabs.get(keyOf({ vaultId: item.vaultId, id: item.noteId }));
+      if (tab) checks.push(tab.syncRename(item));
+    }
+    if (!(await Promise.all(checks)).every(Boolean)) throw new Error('请核对已打开的笔记。');
   }
 
   hasUnsaved(vaultId?: string, noteId?: string) {

@@ -4,7 +4,7 @@ type Failure = DesktopError & { path?: string | null; partialDir?: string | null
 
 export function readable(message: string, fallback: string) {
   return /[\u3400-\u9fff]/.test(message) &&
-    !/[\r\n]|authorization|bearer\s|(?:api[_-]?key|token|password|密钥)\s*[:：=]|\bsk-\w{6}|https?:\/\//i.test(
+    !/[\\/\r\n]|authorization|bearer\s|(?:api[_-]?key|token|password|密钥)\s*[:：=]|\bsk-\w{6}|sqlite|panic|stack trace/i.test(
       message,
     )
     ? message
@@ -21,7 +21,8 @@ export function failure(error: unknown): Failure {
     'message' in error &&
     typeof error.message === 'string'
   ) {
-    return { ...error, code: error.code, message: readable(error.message, fallback) };
+    const message = readable(error.message, '');
+    return { ...error, code: message ? error.code : 'unknown', message: message || fallback };
   }
   if (error instanceof Error && readable(error.message, '')) {
     return { code: 'local', message: error.message };

@@ -105,22 +105,25 @@ export function Search({
     };
   }, [api, term, scope, attempt, ime, scopeKey]);
 
-  async function view(hit: SearchHit) {
+  function viewHit(hit: SearchHit) {
+    return view({ vaultId: hit.vaultId, id: hit.docId, path: hit.path, version: hit.revision });
+  }
+  async function view(selected: Pick<NoteInfo, 'vaultId' | 'id' | 'path' | 'version'>) {
     stop();
     const token = focused.current;
     setPhase('opening');
     try {
-      const { info } = await api.readNote(hit.vaultId, hit.docId);
+      const { info } = await api.readNote(selected.vaultId, selected.id);
       if (token !== focused.current) return;
       if (
-        !sameNote(info, { vaultId: hit.vaultId, id: hit.docId }) ||
-        info.version !== hit.revision ||
-        info.path !== hit.path
+        !sameNote(info, selected) ||
+        info.version !== selected.version ||
+        info.path !== selected.path
       ) {
         setPhase('stale');
         return;
       }
-      remember(term);
+      if (term) remember(term);
       openNote(info);
     } catch {
       if (token === focused.current) setPhase('stale');
@@ -194,7 +197,7 @@ export function Search({
             if (ime || composing(event.nativeEvent)) return;
             if (event.key === 'Enter') {
               event.preventDefault();
-              if (phase === 'ready' && hits.length) void view(hits[Math.max(0, index)]);
+              if (phase === 'ready' && hits.length) void viewHit(hits[Math.max(0, index)]);
               else if (phase !== 'opening' && phase !== 'loading') repeat();
             }
             if (
@@ -233,7 +236,24 @@ export function Search({
           <button className={s.link} onClick={() => openSettings('vaults')}>
             添加本地知识库后即可搜索
           </button>
-        ) : !term ? (
+        ) : phase === 'stale' ? (
+          <p role="alert">
+            原文已变化或无法核实，旧结果已失效。
+            <button className={s.link} onClick={() => void rescan()}>
+              刷新后重查
+            </button>
+          </p>
+        ) : phase === 'failed' ? (
+          <p role="alert">
+            本地检索或目录刷新未完成。
+            <button className={s.link} onClick={() => void rescan()}>
+              重试
+            </button>
+            <button className={s.link} onClick={() => openSettings('usage')}>
+              查看索引状态
+            </button>
+          </p>
+        ) : !term && phase !== 'opening' && phase !== 'loading' ? (
           <>
             {history.length > 0 && (
               <>
@@ -259,7 +279,7 @@ export function Search({
               .map((n) => (
                 <button
                   key={JSON.stringify([n.vaultId, n.id])}
-                  onClick={() => openNote(n)}
+                  onClick={() => void view(n)}
                   title={n.path}
                 >
                   <Icon name="note" />
@@ -280,7 +300,7 @@ export function Search({
                 : '没有匹配的笔记，请更换关键词或调整范围。'}
             </h3>
             {hits.map((hit, i) => (
-              <button key={i} data-current={i === index} onClick={() => void view(hit)}>
+              <button key={i} data-current={i === index} onClick={() => void viewHit(hit)}>
                 <Icon name="note" />
                 <span>
                   <strong>{hit.title}</strong>
@@ -293,23 +313,6 @@ export function Search({
               </button>
             ))}
           </>
-        ) : phase === 'stale' ? (
-          <p role="alert">
-            原文已变化或无法核实，旧结果已失效。
-            <button className={s.link} onClick={() => void rescan()}>
-              刷新后重查
-            </button>
-          </p>
-        ) : phase === 'failed' ? (
-          <p role="alert">
-            本地检索未完成。
-            <button className={s.link} onClick={repeat}>
-              重试
-            </button>
-            <button className={s.link} onClick={() => openSettings('usage')}>
-              查看索引状态
-            </button>
-          </p>
         ) : phase === 'stopped' ? (
           <p role="status">
             已停止。

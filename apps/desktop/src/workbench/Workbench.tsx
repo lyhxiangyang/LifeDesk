@@ -74,6 +74,7 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
     useImperativeHandle(
       ref,
       () => ({
+        syncRename: (batch) => book.syncRename(batch),
         hasUnsaved: (vaultId, noteId) => book.hasUnsaved(vaultId, noteId) || busy.current,
         async prepareToClose() {
           if (panel?.type === 'create' && panel.name) {
@@ -589,6 +590,11 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
                           <button className="wb-action" onClick={() => openVault('open')}>
                             打开知识库
                           </button>
+                          {props.onImport && (
+                            <button className="wb-text" onClick={props.onImport}>
+                              导入 Obsidian 副本
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -604,7 +610,8 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
                   {current &&
                     (current.unsaved ||
                       current.problem ||
-                      current.info.version !== chat.info.version) && (
+                      current.info.version !== chat.info.version ||
+                      current.info.path !== chat.info.path) && (
                       <div className="wb-alert" role="status">
                         本篇已变化，对话仍关联打开时的已存版本。
                       </div>

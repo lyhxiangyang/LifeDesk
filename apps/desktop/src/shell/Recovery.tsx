@@ -7,7 +7,7 @@ import type {
   PreviewItem,
   VaultInfo,
 } from '../bridge';
-import { useResource } from './resources';
+import { useResource, type usePendingBatches } from './resources';
 import { localError } from './ui';
 import s from '../App.module.css';
 
@@ -20,9 +20,14 @@ const batchStatus = {
   review: '待核对',
 };
 
-export async function inspectItem(api: DesktopApi, batch: string, item: ItemResult) {
+export async function inspectItem(
+  api: DesktopApi,
+  batch: string,
+  item: ItemResult,
+  rename = false,
+) {
   const [drafts, copy, current] = await Promise.allSettled([
-    item.status === 'completed' ? Promise.resolve([]) : api.recoveryItems(batch),
+    !rename && item.status === 'completed' ? Promise.resolve([]) : api.recoveryItems(batch),
     item.status === 'completed' ? Promise.resolve(null) : api.recoveryCopy(batch, item.id),
     api.readNote(item.vaultId, item.noteId),
   ]);
@@ -67,14 +72,21 @@ function Comparison({
 }) {
   const state = !disk
     ? '无法核实当前文件，请先检查目录或访问权限。'
-    : disk.info.version === item.targetVersion
-      ? '磁盘内容与拟写版本一致，不要重复写入。'
-      : disk.info.version === item.beforeVersion
-        ? '磁盘内容仍是写入前版本。'
-        : '磁盘内容已变化，请核对各版本。';
+    : disk.info.path !== item.path
+      ? '文件位置与拟写路径不同，请核对文件名和内容。'
+      : disk.info.version === item.targetVersion
+        ? '磁盘内容与拟写版本一致，不要重复写入。'
+        : disk.info.version === item.beforeVersion
+          ? '磁盘内容仍是写入前版本。'
+          : '磁盘内容已变化，请核对各版本。';
   return (
     <>
       <p>{state}</p>
+      {disk && (
+        <p>
+          当前路径　<bdi>{disk.info.path}</bdi>
+        </p>
+      )}
       <details className={s.details}>
         <summary>核对版本</summary>
         <p>写入前　{item.beforeVersion ?? '新建文件'}</p>
@@ -113,14 +125,16 @@ function Review({
   batch,
   item,
   openNote,
+  rename,
 }: {
   api: DesktopApi;
   batch: string;
+  rename: boolean;
   item: ItemResult;
   openNote: (note: NoteInfo) => void;
 }) {
   const { value, reload, failed } = useResource(
-    useCallback(() => inspectItem(api, batch, item), [api, batch, item]),
+    useCallback(() => inspectItem(api, batch, item, rename), [api, batch, item, rename]),
   );
   return (
     <div className={s.review}>
@@ -142,15 +156,18 @@ export function Recovery({
   api,
   vaults,
   openNote,
+  batches,
+  recoverRename,
 }: {
   api: DesktopApi;
   vaults: VaultInfo[];
+  batches: ReturnType<typeof usePendingBatches>;
+  recoverRename?: (batchId: string) => void;
   openNote: (note: NoteInfo) => void;
 }) {
   const [notice, setNotice] = useState('');
   const [pending, setPending] = useState(false);
   const [selected, setSelected] = useState('');
-  const batches = useResource(useCallback(() => api.batches(), [api]));
   async function backup() {
     if (pending) return;
     setPending(true);
@@ -163,7 +180,7 @@ export function Recovery({
       setPending(false);
     }
   }
-  const unresolved = batches.value?.filter((batch) => batch.status !== 'completed');
+  const unresolved = batches.value;
   return (
     <>
       <section className={s.group}>
@@ -199,14 +216,26 @@ export function Recovery({
         ) : !unresolved.length ? (
           <p>没有待核对的批次</p>
         ) : (
-          unresolved.map((batch) => (
+          unresolved.map(({ batch, rename, canResume, unreadable }) => (
             <section key={batch.id} className={s.batch}>
               <h3>
+                {rename && '笔记改名 · '}
                 {batchStatus[batch.status]} ·{' '}
                 {batch.items.filter((i) => i.status === 'completed').length} / {batch.items.length}{' '}
                 篇已完成
               </h3>
               <small>批次 {batch.id}</small>
+              {rename &&
+                (unreadable ? (
+                  <p role="alert">无法核实改名记录，请刷新记录后再核对。</p>
+                ) : canResume && recoverRename ? (
+                  <div className={s.actions}>
+                    <button onClick={() => recoverRename(batch.id)}>重新核对改名</button>
+                    <p>只在原改名流程中重新预览并确认。</p>
+                  </div>
+                ) : (
+                  <p>请核对保留的记录和副本。此批次无法继续改名。</p>
+                ))}
               {batch.items.map((item) => {
                 const id = JSON.stringify([batch.id, item.id]);
                 return (
@@ -228,7 +257,13 @@ export function Recovery({
                       </button>
                     </div>
                     {selected === id && (
-                      <Review api={api} item={item} batch={batch.id} openNote={openNote} />
+                      <Review
+                        api={api}
+                        item={item}
+                        batch={batch.id}
+                        openNote={openNote}
+                        rename={rename}
+                      />
                     )}
                   </div>
                 );

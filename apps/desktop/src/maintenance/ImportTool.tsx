@@ -100,8 +100,8 @@ export function ImportFailure({ issue }: { issue: ImportIssue }) {
 const readReports = () => operations.importReports();
 const discard = (id: string) => operations.discardImport(id);
 
-export function ImportTool({ api, run, refresh, onBrowse, close, vaults }: ToolProps) {
-  const task = useTask();
+export function ImportTool({ api, run, runTool, refresh, onBrowse, close, vaults }: ToolProps) {
+  const task = useTask(runTool);
   const plan = usePreview<ImportPreview>(discard);
   const reports = useRecords(readReports);
   const [folder, setFolder] = useState('');
@@ -154,7 +154,7 @@ export function ImportTool({ api, run, refresh, onBrowse, close, vaults }: ToolP
   const base = <p>只将副本导入知行空间，原 Obsidian 库保持不变。</p>;
   if (task.busy && !result)
     return (
-      <Panel step="importing" onEscape={cancel}>
+      <Panel step="importing">
         {base}
         <ImportStatus progress={progress} stopping={stopping} cancel={cancel} />
       </Panel>
@@ -166,20 +166,16 @@ export function ImportTool({ api, run, refresh, onBrowse, close, vaults }: ToolP
     const registered = known ?? result.vault;
     function browse() {
       void task.start(async (signal) => {
-        if (known) {
-          onBrowse(known.id);
-          return;
-        }
         const selected = registered ?? (await run(() => api.pickVault()));
         if (!selected) return;
         try {
-          await refresh();
+          await refresh(undefined, selected);
         } catch {
           task.setError('副本已保留，知识库列表刷新失败。请重新打开知识库。');
           return;
         }
-        if (!registered && selected.root !== destination) {
-          task.setError('选择的目录和下方副本位置不一致。请核对后再打开。');
+        if (selected.root !== destination) {
+          task.setError('已登记所选目录，但它和下方副本位置不一致。请核对后再打开。');
           return;
         }
         if (!signal.aborted) onBrowse(selected.id);
@@ -197,7 +193,10 @@ export function ImportTool({ api, run, refresh, onBrowse, close, vaults }: ToolP
         )}
         {result.warnings.map((message, i) => (
           <Notice key={i} warning>
-            {readable(message, '导入后有项目需要核对，请检查知识库和本机索引。')}
+            {readable(
+              message,
+              '副本已保留。请核对知识库、图片登记和本机索引，未登记的图片不会纳入清理。',
+            )}
           </Notice>
         ))}
         {task.error && <Notice warning>{task.error}</Notice>}

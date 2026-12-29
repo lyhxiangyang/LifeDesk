@@ -41,8 +41,9 @@ interface LibraryState {
   listError: boolean;
 }
 
-export function recentNotes({ recent, catalogs }: LibraryState) {
+export function recentNotes({ recent, catalogs, unavailable }: LibraryState) {
   return recent.flatMap((key) => {
+    if (unavailable.includes(key.vaultId)) return [];
     const note = catalogs[key.vaultId]?.notes?.find((item) => sameNote(key, item));
     return note ? [note] : [];
   });
@@ -97,11 +98,22 @@ export class Library {
   };
 
   refresh = async (vaultId?: string) => {
-    if (vaultId) return this.scan(vaultId);
+    if (vaultId) await this.scan(vaultId);
+    else await this.listAndScan();
+  };
+
+  // A background refresh can keep its last catalog and display the banner.
+  // A maintenance receipt needs to know if that catalog is actually current.
+  refreshChecked = async (vaultId?: string, copy?: VaultInfo) => {
+    const ready = vaultId ? await this.scan(vaultId) : await this.listAndScan(copy);
+    if (!ready) throw new Error('目录刷新失败，请检查位置和权限后重试刷新。');
+  };
+
+  private async listAndScan(copy?: VaultInfo) {
     const current = ++this.generation;
     try {
       const vaults = await this.api.listVaults();
-      if (current !== this.generation) return;
+      if (current !== this.generation) return false;
       const ids = new Set(vaults.map((v) => v.id));
       for (const id of this.scans.keys()) if (!ids.has(id)) this.scans.delete(id);
       this.patch({
@@ -113,27 +125,35 @@ export class Library {
         unavailable: this.state.unavailable.filter((id) => ids.has(id)),
         scanning: this.state.scanning.filter((id) => ids.has(id)),
       });
-      await Promise.all(vaults.map((v) => this.scan(v.id)));
+      if (copy) {
+        if (!vaults.some((v) => v.id === copy.id && v.root === copy.root)) return false;
+        return (await this.scan(copy.id)) && current === this.generation;
+      }
+      const results = await Promise.all(vaults.map((v) => this.scan(v.id)));
+      return results.every(Boolean) && current === this.generation;
     } catch {
       if (current === this.generation) this.patch({ listError: true });
+      return false;
     }
-  };
+  }
 
   private async scan(id: string) {
     const changes = new Map<string, NoteInfo>();
     this.scans.set(id, changes);
-    this.patch({
-      scanning: [...this.scans.keys()],
-      unavailable: this.state.unavailable.filter((x) => x !== id),
-    });
+    this.patch({ scanning: [...this.scans.keys()] });
     try {
       let catalog = await this.api.scan(id);
-      if (this.scans.get(id) !== changes) return;
+      if (this.scans.get(id) !== changes) return false;
       for (const note of changes.values()) catalog = withNote(catalog, note);
-      this.patch({ catalogs: { ...this.state.catalogs, [id]: catalog } });
+      this.patch({
+        catalogs: { ...this.state.catalogs, [id]: catalog },
+        unavailable: this.state.unavailable.filter((x) => x !== id),
+      });
+      return true;
     } catch {
-      if (this.scans.get(id) === changes)
+      if (this.scans.get(id) === changes && !this.state.unavailable.includes(id))
         this.patch({ unavailable: [...this.state.unavailable, id] });
+      return false;
     } finally {
       if (this.scans.get(id) === changes) {
         this.scans.delete(id);

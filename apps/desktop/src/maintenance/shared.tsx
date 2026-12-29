@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { MaintenanceIssue } from '../operations';
+import type { ToolProps } from '../shell/extensions';
 import { failure } from './common';
 import s from './maintenance.module.css';
 
-// The shell may unmount the tool while the native picker or a scan is still open.
-export function useTask() {
+export function useTask(runTool?: ToolProps['runTool']) {
   const current = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -14,21 +14,25 @@ export function useTask() {
     },
     [],
   );
-  const start = useCallback(async (task: (signal: AbortSignal) => Promise<void>) => {
-    if (current.current) return;
-    const controller = new AbortController();
-    current.current = controller;
-    setBusy(true);
-    setError('');
-    try {
-      await task(controller.signal);
-    } catch (e) {
-      setError(failure(e).message);
-    } finally {
-      current.current = null;
-      setBusy(false);
-    }
-  }, []);
+  const start = useCallback(
+    async (task: (signal: AbortSignal) => Promise<void>) => {
+      if (current.current) return;
+      const controller = new AbortController();
+      current.current = controller;
+      setBusy(true);
+      setError('');
+      try {
+        if (runTool) await runTool(() => task(controller.signal));
+        else await task(controller.signal);
+      } catch (e) {
+        setError(failure(e).message);
+      } finally {
+        current.current = null;
+        setBusy(false);
+      }
+    },
+    [runTool],
+  );
   return { busy, error, setError, start, cancel: () => current.current?.abort() };
 }
 

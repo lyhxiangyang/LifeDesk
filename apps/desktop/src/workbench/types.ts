@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react';
-import type { Catalog, DesktopApi, NoteInfo, NoteSnapshot, VaultInfo } from '../bridge';
+import type {
+  BatchResult,
+  Catalog,
+  DesktopApi,
+  NoteInfo,
+  NoteSnapshot,
+  VaultInfo,
+} from '../bridge';
 
 export interface WorkbenchProps {
   api: DesktopApi;
@@ -16,6 +23,7 @@ export interface WorkbenchProps {
   onDirtyChange?(hasUnsaved: boolean): void;
   renderNoteChat?(note: NoteSnapshot, close: () => void): ReactNode;
   onRename?(note: NoteInfo): void;
+  onImport?(): void;
   openVault(mode: 'new' | 'open'): Promise<void>;
   openSettings(section?: string): void;
   globalSearch(): void;
@@ -25,6 +33,7 @@ export interface WorkbenchProps {
 }
 
 export interface WorkbenchHandle {
+  syncRename?(batch: BatchResult): Promise<void>;
   hasUnsaved(vaultId?: string, noteId?: string): boolean;
   prepareToClose(): Promise<boolean>;
   cancelClose(): void;

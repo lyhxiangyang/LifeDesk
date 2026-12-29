@@ -12,14 +12,14 @@ import type { NoteInfo } from '../bridge';
 import { Conversation, NoteConversation } from '../conversation';
 import { deferred } from '../deferred';
 import { HomeSchedule } from '../schedule/HomeSchedule';
-import type { ShellTools, ToolProps } from './extensions';
+import type { RenameRequest, ShellTools, ToolProps } from './extensions';
 import { useExit } from './Exit';
 import { recentNotes, type Library } from './library';
 import type { Operations } from './operations';
-import { useResource } from './resources';
+import { usePendingBatches } from './resources';
 import { Search } from './Search';
 import { sectionFor, type Section } from './sections';
-import { CloseButton, Dialog, composing, localError, mac } from './ui';
+import { CloseButton, Dialog, Icon, composing, localError, mac } from './ui';
 import s from '../App.module.css';
 
 const Workbench = deferred(
@@ -44,7 +44,9 @@ type BrowseRequest = ChatRequest & { created?: boolean };
 type NoteRequest = { nonce: string; note: NoteInfo };
 type VaultMode = 'new' | 'open';
 type Modal =
-  { kind: 'search' } | { kind: 'vault'; mode: VaultMode } | { kind: 'rename'; note: NoteInfo };
+  | { kind: 'search' }
+  | { kind: 'vault'; mode: VaultMode }
+  | { kind: 'rename'; request: RenameRequest };
 
 export function Shell({
   library,
@@ -74,18 +76,26 @@ export function Shell({
   const [opening, setOpening] = useState(false);
   const [vaultError, setVaultError] = useState('');
   const [reviewed, setReviewed] = useState(false);
+  const [importHidden, setImportHidden] = useState(false);
+  const [toolBusy, setToolBusy] = useState(false);
+  const runTool = useCallback(
+    async (task: () => Promise<void>) => {
+      setToolBusy(true);
+      try {
+        await operations.runTool(task);
+      } finally {
+        setToolBusy(operations.maintaining());
+      }
+    },
+    [operations],
+  );
   const counter = useRef(0);
   const finishVault = useRef<(() => void) | null>(null);
   const picking = useRef(false);
   const composingTarget = useRef<EventTarget | null>(null);
 
-  const batches = useResource(
-    useCallback(
-      async () => (await api.batches()).some((batch) => batch.status !== 'completed'),
-      [api],
-    ),
-  );
-  const needsReview = !reviewed && (batches.failed || batches.value);
+  const batches = usePendingBatches(api);
+  const needsReview = !reviewed && (batches.failed || !!batches.value?.length);
 
   const navigate = useCallback((next: Route) => {
     setSection(null);
@@ -94,20 +104,23 @@ export function Shell({
   }, []);
   const goHome = useCallback(
     (vaultId?: string) => {
+      if (operations.maintaining()) return;
       if (typeof vaultId === 'string' && vaultId)
         setChat({ nonce: String(++counter.current), vaultId });
       navigate('chat');
     },
-    [navigate],
+    [navigate, operations],
   );
   const newChat = useCallback(() => {
+    if (operations.maintaining()) return;
     setChat({ nonce: String(++counter.current) });
     navigate('chat');
-  }, [navigate]);
+  }, [navigate, operations]);
   const goSchedule = useCallback(() => {
+    if (operations.maintaining()) return;
     setVisitedSchedule(true);
     navigate('schedule');
-  }, [navigate]);
+  }, [navigate, operations]);
   const onBrowse = useCallback(
     (vaultId?: string, created = false) => {
       setDocumentRequest({ nonce: String(++counter.current), vaultId, created });
@@ -117,19 +130,26 @@ export function Shell({
   );
   const openNote = useCallback(
     (note: NoteInfo) => {
+      if (operations.maintaining()) return;
       setDocumentRequest({ nonce: String(++counter.current), note });
       navigate('notes');
     },
-    [navigate],
+    [navigate, operations],
   );
-  const globalSearch = useCallback(() => setModal({ kind: 'search' }), []);
+  const globalSearch = useCallback(() => {
+    if (!operations.maintaining()) setModal({ kind: 'search' });
+  }, [operations]);
   const openSettings = useCallback(
     (name?: string) => {
+      if (operations.maintaining()) return;
       setModal(null);
       setSection(sectionFor(name, tools));
-      if (name === 'backup') setReviewed(true);
+      if (name === 'backup') {
+        setReviewed(true);
+        batches.reload();
+      }
     },
-    [tools],
+    [operations, tools, batches.reload],
   );
 
   const exit = useExit({
@@ -176,7 +196,7 @@ export function Shell({
   );
   const openVault = useCallback(
     (mode: VaultMode) => {
-      if (finishVault.current) return Promise.resolve();
+      if (operations.maintaining() || finishVault.current) return Promise.resolve();
       setVaultError('');
       setModal({ kind: 'vault', mode });
       return new Promise<void>((resolve) => {
@@ -184,7 +204,7 @@ export function Shell({
         if (mode === 'open') void pick();
       });
     },
-    [pick],
+    [pick, operations],
   );
 
   useEffect(() => {
@@ -202,7 +222,14 @@ export function Shell({
       if (key !== 'k' && key !== 'n' && key !== ',') return;
       event.preventDefault();
       event.stopPropagation();
-      if (modal || exit || event.repeat || document.querySelector('dialog[open]')) return;
+      if (
+        operations.maintaining() ||
+        modal ||
+        exit ||
+        event.repeat ||
+        document.querySelector('dialog[open]')
+      )
+        return;
       // Conversation overlays own the current action, including pending writes.
       if (
         !section &&
@@ -217,21 +244,37 @@ export function Shell({
     }
     window.addEventListener('keydown', shortcut, true);
     return () => window.removeEventListener('keydown', shortcut, true);
-  }, [globalSearch, newChat, openSettings, modal, exit, section]);
+  }, [globalSearch, newChat, openSettings, modal, exit, section, operations]);
 
   const shared = { api, vaults, catalogs, refresh, updated, openNote, openSettings };
   const navigation = { openVault, globalSearch, goSchedule };
+  function closeTool() {
+    if (modal) {
+      if (modal.kind === 'rename') batches.reload();
+      dismiss();
+    } else setSection(null);
+  }
+  function dismissTool() {
+    if (!operations.maintaining()) closeTool();
+  }
   const toolProps: ToolProps = {
     ...shared,
+    refresh: library.refreshChecked,
+    syncRename: async (batch) => {
+      await workbench.current?.syncRename?.(batch);
+    },
     onBrowse,
+    runTool,
     run: operations.run,
     withSavedDrafts,
-    close: modal ? dismiss : () => setSection(null),
+    close: closeTool,
     hasUnsaved: (...args) => workbench.current?.hasUnsaved(...args) ?? false,
   };
   const Rename = tools.rename;
   const notice =
     state.listError || state.unavailable.length > 0 || state.recentError || needsReview;
+  const offerImport =
+    tools.import && !importHidden && route === 'chat' && !vaults.length && !notice;
   return (
     <main
       className={s.app}
@@ -247,8 +290,26 @@ export function Shell({
       }}
     >
       <div className={s.background} inert={blocked} hidden={!!section}>
-        {notice && (
-          <div className={s.banner} role="status">
+        {(notice || offerImport) && (
+          <div
+            className={s.banner}
+            role="status"
+            style={
+              offerImport
+                ? { background: 'var(--shell-tint)', color: 'var(--shell-accent)' }
+                : undefined
+            }
+          >
+            {offerImport && (
+              <>
+                <button onClick={() => openSettings('import')}>
+                  <Icon name="import" size={16} />
+                  导入 Obsidian 副本，保留原库不变
+                  <Icon name="chevron" size={12} />
+                </button>
+                <CloseButton label="隐藏导入提示" onClick={() => setImportHidden(true)} />
+              </>
+            )}
             {(state.listError || !!state.unavailable.length) && (
               <button onClick={() => openSettings('vaults')}>部分知识库无法读取，检查目录</button>
             )}
@@ -291,7 +352,10 @@ export function Shell({
               onViewed={onViewed}
               goHome={goHome}
               newChat={newChat}
-              onRename={Rename ? (note) => setModal({ kind: 'rename', note }) : undefined}
+              onImport={tools.import ? () => openSettings('import') : undefined}
+              onRename={
+                Rename ? (note) => setModal({ kind: 'rename', request: { note } }) : undefined
+              }
               renderNoteChat={(note, close) => (
                 <NoteConversation
                   {...shared}
@@ -323,7 +387,7 @@ export function Shell({
         )}
       </div>
       {section && (
-        <Dialog full label="设置" inactive={!!(modal || exit)} dismiss={() => setSection(null)}>
+        <Dialog full label="设置" inactive={!!(modal || exit)} dismiss={dismissTool}>
           <Settings
             section={section}
             select={openSettings}
@@ -334,13 +398,21 @@ export function Shell({
             assistant={assistant}
             tools={tools}
             toolProps={toolProps}
+            busy={toolBusy}
+            recoverRename={
+              Rename
+                ? (recoveryBatchId) => setModal({ kind: 'rename', request: { recoveryBatchId } })
+                : undefined
+            }
+            batches={batches}
           />
         </Dialog>
       )}
       {modal?.kind === 'search' && (
         <Dialog wide label="跨库搜索" dismiss={dismiss} inactive={!!exit}>
           <Search
-            {...{ api, vaults, openNote, openSettings, refresh, recent, history, dismiss }}
+            {...{ api, vaults, openNote, openSettings, recent, history, dismiss }}
+            refresh={library.refreshChecked}
             remember={(term) =>
               setHistory((list) => [term, ...list.filter((q) => q !== term)].slice(0, 3))
             }
@@ -397,8 +469,8 @@ export function Shell({
         </Dialog>
       )}
       {modal?.kind === 'rename' && Rename && (
-        <Dialog wide label="重命名笔记" dismiss={dismiss} inactive={!!exit}>
-          <Rename {...toolProps} note={modal.note} />
+        <Dialog wide label="重命名笔记" dismiss={dismissTool} inactive={!!exit}>
+          <Rename {...toolProps} {...modal.request} />
         </Dialog>
       )}
       {exit}

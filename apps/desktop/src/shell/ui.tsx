@@ -151,6 +151,15 @@ export function localError(error: unknown) {
       return '原文或草稿有变化，请先核对。';
     case 'notFound':
       return '找不到文件，请刷新知识库。';
+    case 'interruptedMove':
+      return '上次改名尚未完成，请在「备份与恢复」中重新核对改名。';
+    case 'uncertainLink':
+      return '存在无法安全改写的链接，请核对引用位置。';
+    case 'operationConflict':
+      return '该操作已经提交，请核对写入记录，避免重复修改。';
+    case 'state':
+    case 'unavailable':
+      return '暂时无法核实本机记录，请先检查应用状态和备份。';
     default:
       return '操作未完成，请检查文件位置和访问权限后重试。';
   }

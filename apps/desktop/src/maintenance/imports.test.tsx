@@ -94,7 +94,7 @@ test('commit sends the opaque token and cancellation cannot undo a successful pu
   });
   const result = await publishCopy({ run, refresh }, preview.id, options);
   expect(api.executeImport).toHaveBeenCalledWith(preview.id, options);
-  expect(refresh).toHaveBeenCalledExactlyOnceWith();
+  expect(refresh).toHaveBeenCalledExactlyOnceWith(undefined, imported.vault);
   expect(result).toBe(imported);
   expect(renderToStaticMarkup(<ImportDetails result={result} />)).toContain('已复制 3 个文件');
 });

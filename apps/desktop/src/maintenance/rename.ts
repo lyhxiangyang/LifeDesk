@@ -16,7 +16,7 @@ export function draftIds(preview: RenamePreview, hasUnsaved: Host['hasUnsaved'])
 }
 
 export function renameBatch(batches: BatchResult[], id: string) {
-  return batches.find((b) => b.id === id && b.previewId.startsWith('rename-'));
+  return batches.find((b) => b.id === id && b.previewId?.startsWith('rename-'));
 }
 
 export async function checkRename(

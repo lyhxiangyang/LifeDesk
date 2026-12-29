@@ -22,7 +22,7 @@ export async function publishCopy(
   // Publishing is final even if cancellation or a refresh failure raced it.
   if (!result.vault) return result;
   try {
-    await host.refresh();
+    await host.refresh(undefined, result.vault);
     return result;
   } catch {
     return {

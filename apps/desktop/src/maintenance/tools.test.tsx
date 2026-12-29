@@ -185,6 +185,8 @@ if (typeof document !== 'undefined') {
       submit.click();
     });
     await escape();
+    expect(actions.executeImport.mock.calls[0][1]?.signal?.aborted).toBe(false);
+    await click('取消');
     expect(actions.executeImport).toHaveBeenCalledTimes(1);
     expect(calls).toEqual(['run', 'run']);
     expect(node.textContent).toContain('无需重复导入');

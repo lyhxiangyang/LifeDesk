@@ -1,4 +1,4 @@
-import type { DesktopApi, Draft, NoteInfo, NoteSnapshot } from '../bridge';
+import type { DesktopApi, Draft, ItemResult, NoteInfo, NoteSnapshot } from '../bridge';
 
 export type DocumentApi = Pick<
   DesktopApi,
@@ -298,6 +298,48 @@ export class NoteSession {
 
   recheck() {
     return this.enqueue(async () => (this.closed ? null : this.check()));
+  }
+
+  // Only a completed, reviewed rename can replace an open editor without a
+  // conflict prompt. The receipt identifies both the old and published bytes.
+  syncRename(item: ItemResult) {
+    const revision = this.revision;
+    return this.enqueue(async () => {
+      if (this.closed) return true;
+      if (
+        item.status !== 'completed' ||
+        item.vaultId !== this.info.vaultId ||
+        item.noteId !== this.info.id
+      )
+        return false;
+      try {
+        const disk = await this.read();
+        if (this.closed) return true;
+        if (
+          this.unsaved ||
+          revision !== this.revision ||
+          (this.info.version !== item.beforeVersion && this.info.version !== item.targetVersion) ||
+          disk.info.path !== item.path ||
+          disk.info.version !== item.targetVersion
+        ) {
+          this.pause('改名后原文或草稿有变化，请先核对。');
+          if (this.dirty && !this.composing) await this.persist();
+          return false;
+        }
+        this.generation++;
+        if (this.value !== disk.content) this.revision++;
+        this.base = disk;
+        this.baseline = disk.info.version;
+        this.value = disk.content;
+        this.problem = '';
+        this.updated(disk.info);
+        this.changed();
+        return true;
+      } catch (error) {
+        this.pause(explain(error));
+        return false;
+      }
+    });
   }
 
   async verified() {

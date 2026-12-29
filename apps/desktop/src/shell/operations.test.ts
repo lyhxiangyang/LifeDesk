@@ -220,3 +220,23 @@ test('reads only the selected recovery target and keeps the copy when the live f
   expect(recoveryCopy).toHaveBeenCalledWith('batch', 'item');
   expect(confirm).not.toHaveBeenCalled();
 });
+
+test('maintenance covers the gap between confirmation and refresh without nesting the editor lock', async () => {
+  const { editor, destroy } = fixture();
+  const operations = new Operations({} as DesktopApi, {} as AssistantApi);
+  operations.workbench.current = editor;
+  const scan = deferred<void>();
+  const task = operations.runTool(async () => {
+    await operations.withSavedDrafts(async () => {});
+    await scan.promise;
+  });
+  await vi.waitFor(() => expect(editor.cancelClose).toHaveBeenCalledOnce());
+  expect(operations.hasBackground()).toBe(true);
+  expect(operations.maintaining()).toBe(true);
+  expect(await closeSafely(null, [], operations.busy, destroy)).toBe('pending');
+  expect(destroy).not.toHaveBeenCalled();
+  scan.reject(new Error('refresh'));
+  await expect(task).rejects.toThrow('refresh');
+  expect(operations.hasBackground()).toBe(false);
+  expect(operations.busy()).toBe(false);
+});

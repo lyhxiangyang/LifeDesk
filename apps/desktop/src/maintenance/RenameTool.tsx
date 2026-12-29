@@ -125,7 +125,7 @@ export function RenameTool(props: Props) {
 
 function RenamePanel(props: Props) {
   const { note, recoveryBatchId, api, refresh, close, catalogs, openNote, vaults } = props;
-  const task = useTask();
+  const task = useTask(props.runTool);
   const formId = useId();
   const { preview, replace, take } = usePreview<RenamePreview>(api.discardPreview);
   const original = note?.path.split('/').pop() ?? '';
@@ -159,7 +159,22 @@ function RenamePanel(props: Props) {
         await refresh(preview.vaultId);
         if (signal.aborted) return;
       }
-      const checked = await checkRename(props, note, renameFile(name), recovery);
+      const checked = await checkRename(props, note, renameFile(name), recovery).catch(
+        async (error) => {
+          const issue = failure(error);
+          if (issue.code !== 'interruptedMove' || !issue.batchId || recovery || !note) throw error;
+          // A previous move can already be on disk with some links outstanding.
+          // Abandon the new name and offer only that original batch for review.
+          const previous = renameBatch(await api.batches().catch(() => []), issue.batchId);
+          const target = previous?.items[0];
+          if (previous && target?.vaultId === note.vaultId && target.noteId === note.id) {
+            setBatch(previous);
+          } else {
+            setUncertain(true);
+          }
+          throw error;
+        },
+      );
       if (signal.aborted) {
         await api.discardPreview(checked.preview.id);
         return;
@@ -169,16 +184,25 @@ function RenamePanel(props: Props) {
     });
   }
 
-  async function rescan(id: string, completed: boolean, signal: AbortSignal) {
+  async function rescan(id: string, receipt: BatchResult, signal: AbortSignal) {
     try {
+      const tabs = await props.syncRename?.(receipt).then(
+        () => true,
+        () => false,
+      );
       await refresh(id);
+      if (tabs === false) {
+        setRefreshId(id);
+        task.setError('修改结果已记录，部分标签未能同步。请重试刷新或关闭后核对笔记。');
+        return;
+      }
       setRefreshId('');
     } catch {
       setRefreshId(id);
       task.setError('修改结果已记录，目录刷新失败。请仅重试刷新。');
       return;
     }
-    if (completed && !signal.aborted) close();
+    if (receipt.status === 'completed' && !signal.aborted) close();
   }
 
   function confirm() {
@@ -189,7 +213,7 @@ function RenamePanel(props: Props) {
       try {
         const result = await applyRename(props, current, signal);
         setBatch(result);
-        await rescan(current.vaultId, result.status === 'completed', signal);
+        await rescan(current.vaultId, result, signal);
       } catch (e) {
         const issue = failure(e);
         if (issue.code === 'unavailable' || issue.code === 'unknown' || issue.batchId) {
@@ -214,7 +238,13 @@ function RenamePanel(props: Props) {
     <Panel step={step} onEscape={cancel} dialog>
       <div>
         <h2 tabIndex={-1} data-focus={preview ? true : undefined}>
-          {preview ? '核对改名影响' : recovery ? '核对中断的改名' : '重命名笔记'}
+          {preview
+            ? '核对改名影响'
+            : batch?.status === 'completed'
+              ? '改名结果'
+              : recovery
+                ? '核对中断的改名'
+                : '重命名笔记'}
         </h2>
         <small>
           {vaults.find((v) => v.id === vaultId)?.name}
@@ -269,12 +299,10 @@ function RenamePanel(props: Props) {
         </button>
         {!task.busy &&
           !uncertain &&
-          (refreshId ? (
+          (refreshId && batch ? (
             <button
               type="button"
-              onClick={() =>
-                void start((signal) => rescan(refreshId, batch?.status === 'completed', signal))
-              }
+              onClick={() => void start((signal) => rescan(refreshId, batch, signal))}
             >
               刷新目录
             </button>

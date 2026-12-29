@@ -119,7 +119,7 @@ export function CleanupTool(props: ToolProps) {
 function CleanupPanel(props: ToolProps & { vault?: VaultInfo; choose: (id: string) => void }) {
   const { api, withSavedDrafts, hasUnsaved, vaults, vault, choose, close } = props;
   const id = vault?.id;
-  const task = useTask();
+  const task = useTask(props.runTool);
   const { start } = task;
   const { preview, replace, take } = usePreview<CleanupPreview>(api.discardPreview);
   const [selected, select] = useState(new Set<string>());
@@ -127,6 +127,7 @@ function CleanupPanel(props: ToolProps & { vault?: VaultInfo; choose: (id: strin
   const [result, setResult] = useState<CleanupResult | null>(null);
   const [review, setReview] = useState<{ entry: CleanupResult; path: string } | null>(null);
   const [restored, setRestored] = useState('');
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const history = useRecords(
     useCallback(
       async () =>
@@ -163,6 +164,14 @@ function CleanupPanel(props: ToolProps & { vault?: VaultInfo; choose: (id: strin
     };
   }, []);
 
+  async function refresh(vaultId: string) {
+    try {
+      await props.refresh(vaultId);
+      setRefreshFailed(false);
+    } catch {
+      setRefreshFailed(true);
+    }
+  }
   function confirm() {
     if (!preview || !selected.size || preview.blockers.length || dirty) return;
     void start(async (signal) => {
@@ -171,6 +180,7 @@ function CleanupPanel(props: ToolProps & { vault?: VaultInfo; choose: (id: strin
       select(new Set());
       try {
         setResult(await applyCleanup(props, current, selected, signal));
+        await refresh(current.vaultId);
       } finally {
         history.reload();
       }
@@ -192,6 +202,7 @@ function CleanupPanel(props: ToolProps & { vault?: VaultInfo; choose: (id: strin
       try {
         await restoreImage(props, review.entry, review.path, signal);
         setRestored(review.path);
+        await refresh(review.entry.vaultId);
       } finally {
         history.reload();
       }
@@ -241,6 +252,19 @@ function CleanupPanel(props: ToolProps & { vault?: VaultInfo; choose: (id: strin
       )}
       {vault && <p>{vault.name} · 仅清理本库中已确认没有引用的图片。</p>}
       {task.error && <Notice warning>{task.error}</Notice>}
+      {refreshFailed && id && (
+        <Notice warning>
+          处理结果已记录，目录刷新失败。无需重复清理或恢复。
+          <button
+            type="button"
+            className={s.link}
+            disabled={task.busy}
+            onClick={() => void start(() => refresh(id))}
+          >
+            刷新目录
+          </button>
+        </Notice>
+      )}
       {task.busy ? (
         <p role="status" tabIndex={-1} data-focus>
           正在核对图片、引用和草稿，请稍候…

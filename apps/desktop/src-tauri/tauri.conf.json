@@ -32,6 +32,13 @@
     "active": true,
     "targets": ["app", "dmg", "nsis"],
     "macOS": { "signingIdentity": "-" },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["SimpChinese", "English"],
+        "displayLanguageSelector": false
+      }
+    },
     "icon": ["icons/icon.png", "icons/icon.icns", "icons/icon.ico"]
   }
 }

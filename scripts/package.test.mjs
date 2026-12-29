@@ -10,13 +10,22 @@ function versions(version) {
   return { workspace: version, desktop: version, tauri: version, cargo: version };
 }
 
+test('NSIS installs for the current user and selects Chinese or English automatically', () => {
+  const { bundle } = JSON.parse(readFileSync('apps/desktop/src-tauri/tauri.conf.json'));
+  assert(bundle.targets.includes('nsis'));
+  const { installMode, languages, displayLanguageSelector } = bundle.windows.nsis;
+  assert.equal(installMode, 'currentUser');
+  assert.deepEqual(languages, ['SimpChinese', 'English']);
+  assert.equal(displayLanguageSelector, false);
+});
+
 test('a manual build uses the current checkout without requiring a tag', () => {
   const current = manifestVersions();
   assert.equal(packageVersion(current, 'workflow_dispatch', 'refs/heads/master'), current.cargo);
   assert.equal(packageVersion(versions('0.1.0'), 'workflow_dispatch'), '0.1.0');
 });
 
-test('a push accepts only a positive, canonical major tag matching the manifests', () => {
+test('a tag push accepts only a positive, canonical major tag matching the manifests', () => {
   for (const major of [1, 9, 10, 105]) {
     const version = `${major}.0.0`;
     assert.equal(packageVersion(versions(version), 'push', `refs/tags/v${version}`), version);
@@ -49,12 +58,31 @@ test('a push accepts only a positive, canonical major tag matching the manifests
   assert.throws(() => packageVersion(v1, 'pull_request', 'refs/tags/v1.0.0'), /positive major/);
 });
 
-test('both triggers reject missing or inconsistent manifest versions', () => {
+test('master packaging requires a matching release plan and a canonical nonzero X.Y.0', () => {
+  const planned = (version, tag = `v${version}`, ref = 'refs/heads/master') =>
+    packageVersion(versions(version), 'push', ref, tag);
+  for (const version of ['0.1.0', '0.10.0', '1.0.0', '12.34.0']) {
+    assert.equal(planned(version), version);
+  }
+  for (const version of ['0.0.0', '1.0.1', '00.1.0', '1.01.0', '1.2.0-beta', '1.2.0+1']) {
+    assert.throws(() => planned(version));
+  }
+  assert.throws(() => planned('0.1.0', ''));
+  assert.throws(() => planned('0.1.0', 'v0.2.0'), /do not match/);
+  assert.throws(() => planned('0.1.0', 'v0.1.0', 'refs/heads/other'));
+  assert.throws(() => planned('1.0.0', 'v2.0.0', 'refs/tags/v1.0.0'), /does not match/);
+});
+
+test('all triggers reject missing or inconsistent manifest versions', () => {
   for (const event of ['push', 'workflow_dispatch']) {
     for (const file of Object.keys(versions('1.0.0'))) {
       for (const value of ['1.0.1', undefined]) {
         const different = { ...versions('1.0.0'), [file]: value };
         assert.throws(() => packageVersion(different, event, 'refs/tags/v1.0.0'), /must match/);
+        assert.throws(
+          () => packageVersion(different, event, 'refs/heads/master', 'v1.0.0'),
+          /must match/,
+        );
       }
     }
   }

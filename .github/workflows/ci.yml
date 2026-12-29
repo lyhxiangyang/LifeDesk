@@ -4,12 +4,16 @@ on:
   pull_request:
   push:
     branches: [master]
+    tags:
+      - 'v[1-9].0.0'
+      - 'v[1-9][0-9]+.0.0'
 
 permissions:
   contents: read
 
 jobs:
   desktop:
+    if: github.event_name != 'push' || !github.event.deleted
     strategy:
       fail-fast: false
       matrix:
@@ -67,3 +71,70 @@ jobs:
         run: node scripts/native-journey.mjs --check-release
       - name: Check that the client process stays running
         run: node scripts/smoke-client.mjs
+
+  plan:
+    if: >-
+      github.repository == 'lyhxiangyang/LifeDesk' && github.event_name == 'push' &&
+      !github.event.deleted && !github.event.forced
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the pushed commit to be on master before running release code
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor "$GITHUB_SHA" refs/remotes/origin/master
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - id: release
+        run: node scripts/release-plan.mjs
+
+  package:
+    needs: [desktop, plan]
+    if: needs.plan.outputs.tag != ''
+    uses: ./.github/workflows/package.yml
+    with:
+      tag: ${{ needs.plan.outputs.tag }}
+
+  publish:
+    needs: [desktop, plan, package]
+    if: >-
+      github.repository == 'lyhxiangyang/LifeDesk' && github.event_name == 'push' &&
+      needs.plan.outputs.tag != '' && needs.desktop.result == 'success' &&
+      needs.package.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release-${{ needs.plan.outputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: LifeDesk-Windows-X64-${{ github.sha }}
+          path: ${{ runner.temp }}/packages/windows
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: LifeDesk-macOS-ARM64-${{ github.sha }}
+          path: ${{ runner.temp }}/packages/mac
+      - name: Verify both packages and publish the complete draft
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/publish-release.mjs

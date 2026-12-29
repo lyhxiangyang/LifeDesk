@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { release, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { manifestVersions, packageVersion } from './package-version.mjs';
+import { currentPackageVersion } from './package-version.mjs';
 
 function sha256(path) {
   const file = statSync(path);
@@ -41,19 +41,25 @@ function archiveApp(source, zip) {
   }
 }
 
+export function packageNames(version) {
+  return {
+    installer: `LifeDesk_${version}_x64-setup.exe`,
+    dmg: `LifeDesk_${version}_aarch64.dmg`,
+    zip: `LifeDesk_${version}_aarch64.app.zip`,
+  };
+}
+
 export function stageArtifacts(bundle, output, { version, commit, platform, arch }) {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error('Expected a full commit SHA');
+  const { installer, dmg, zip } = packageNames(version);
   const files = [];
   mkdirSync(output);
   if (platform === 'darwin' && arch === 'arm64') {
-    const dmg = `LifeDesk_${version}_aarch64.dmg`;
-    const zip = `LifeDesk_${version}_aarch64.app.zip`;
     copyFileSync(join(bundle, 'dmg', dmg), join(output, dmg));
     execFileSync('hdiutil', ['verify', join(output, dmg)]);
     archiveApp(join(bundle, 'macos', 'LifeDesk.app'), join(output, zip));
     files.push(dmg, zip);
   } else if (platform === 'win32' && arch === 'x64') {
-    const installer = `LifeDesk_${version}_x64-setup.exe`;
     copyFileSync(join(bundle, 'nsis', installer), join(output, installer));
     files.push(installer);
   } else {
@@ -68,10 +74,9 @@ export function stageArtifacts(bundle, output, { version, commit, platform, arch
 }
 
 if (import.meta.main) {
-  const { GITHUB_EVENT_NAME, GITHUB_REF, GITHUB_SHA } = process.env;
   stageArtifacts('target/release/bundle', 'artifacts', {
-    version: packageVersion(manifestVersions(), GITHUB_EVENT_NAME, GITHUB_REF),
-    commit: GITHUB_SHA,
+    version: currentPackageVersion(),
+    commit: process.env.GITHUB_SHA,
     platform: process.platform,
     arch: process.arch,
   });

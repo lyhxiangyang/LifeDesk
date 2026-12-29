@@ -20,26 +20,38 @@ export function manifestVersions() {
   };
 }
 
-export function packageVersion({ workspace, desktop, tauri, cargo }, event, ref) {
+export function isReleaseTag(tag) {
+  return /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.0$/.test(tag) && tag !== 'v0.0.0';
+}
+
+export function isMajorRef(ref) {
+  return /^refs\/tags\/v[1-9]\d*\.0\.0$/.test(ref);
+}
+
+export function packageVersion({ workspace, desktop, tauri, cargo }, event, ref, tag) {
   // Cargo has already parsed the native manifest's version as SemVer.
   if (!cargo || workspace !== cargo || desktop !== cargo || tauri !== cargo) {
     throw new Error('Workspace, desktop, Tauri and Cargo versions must match');
   }
 
   if (event === 'workflow_dispatch') return cargo;
-  if (event !== 'push' || !/^refs\/tags\/v[1-9][0-9]*\.0\.0$/.test(ref)) {
+  if (event === 'push' && ref === 'refs/heads/master') {
+    if (!isReleaseTag(tag)) throw new Error('Master packages require a planned release vX.Y.0');
+    if (tag !== `v${cargo}`) throw new Error('Release notes do not match manifest version');
+    return cargo;
+  }
+  if (event !== 'push' || !isMajorRef(ref)) {
     throw new Error('Automatic packages require a tag vN.0.0 with a positive major version');
   }
-  if (ref !== `refs/tags/v${cargo}`) {
+  if (ref !== `refs/tags/v${cargo}` || (tag !== undefined && tag !== `v${cargo}`)) {
     throw new Error(`Tag does not match manifest version ${cargo}`);
   }
   return cargo;
 }
 
-if (import.meta.main) {
-  const { GITHUB_EVENT_NAME, GITHUB_REF } = process.env;
-  console.log(
-    'Packaging LifeDesk',
-    packageVersion(manifestVersions(), GITHUB_EVENT_NAME, GITHUB_REF),
-  );
+export function currentPackageVersion() {
+  const { GITHUB_EVENT_NAME, GITHUB_REF, RELEASE_TAG } = process.env;
+  return packageVersion(manifestVersions(), GITHUB_EVENT_NAME, GITHUB_REF, RELEASE_TAG);
 }
+
+if (import.meta.main) console.log('Packaging LifeDesk', currentPackageVersion());

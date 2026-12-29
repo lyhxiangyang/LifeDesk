@@ -179,9 +179,16 @@ test('the compact drawer owns focus even when pointer activation does not focus 
   await click('日程', nav());
   await click('展开导航');
   expect(document.activeElement).toBe(toggle);
+  for (const shortcut of ['k', 'n', ',']) {
+    await key(toggle, shortcut, { ctrlKey: true });
+    expect(toggle.closest('[aria-modal="true"]')).not.toBeNull();
+    expect(nav().querySelector('[aria-current="page"]')?.textContent).toBe('日程');
+  }
   await key(document.body, 'Escape');
   expect(button('展开导航')).toBe(toggle);
   expect(find('[data-route="schedule"]').closest('[inert]')).toBeNull();
+  await key(toggle, 'n', { ctrlKey: true });
+  expect(find('[data-route]:not([inert])').dataset.route).toBe('chat');
 });
 
 test('a dirty schedule dialog owns shortcuts and returns intact after an intercepted close', async () => {

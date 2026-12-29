@@ -219,6 +219,7 @@ body {
 .rail[data-small='true'] .primaryNav button {
   gap: 5px;
   padding: 0 8px;
+  font-weight: 500;
 }
 .rail[data-drawer='true'] {
   position: absolute;

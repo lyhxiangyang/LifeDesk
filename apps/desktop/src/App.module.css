@@ -1,0 +1,29 @@
+body {
+  margin: 0;
+}
+
+.welcome {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.875rem;
+  color: #163e39;
+  background: #f3faf8;
+  font-family: 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+}
+
+.welcome h1 {
+  margin: 0;
+  font-size: 2rem;
+  font-weight: 600;
+  letter-spacing: 0.07em;
+}
+
+.welcome p {
+  margin: 0.25rem 0 0;
+  color: #536f6c;
+  font:
+    1rem/1.4 system-ui,
+    sans-serif;
+}

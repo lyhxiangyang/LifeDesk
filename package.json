@@ -1,0 +1,20 @@
+{
+  "name": "lifedesk",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.28.1",
+  "engines": {
+    "node": ">=24.13.0 <25"
+  },
+  "scripts": {
+    "dev": "nx run desktop:dev",
+    "build": "nx run desktop:build",
+    "check": "nx run desktop:check",
+    "test": "nx run desktop:test",
+    "package": "nx run desktop:package"
+  },
+  "devDependencies": {
+    "nx": "24.2.1",
+    "prettier": "3.10.3"
+  }
+}

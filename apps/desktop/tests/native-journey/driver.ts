@@ -1,10 +1,11 @@
 // Injected only by the debug example. Use the rendered controls, never React internals or IPC.
 function journey(
-  phase: 'write' | 'restart',
+  phase: 'write' | 'restart' | 'chat' | 'review' | 'commit' | 'resume',
   frames: boolean,
   sample: typeof import('./fixture.json'),
 ) {
   const times: number[] = [];
+  let searchMs: number | undefined;
   const passed: string[] = [];
   const morning = sample.morning + sample.rich + sample.source;
   const evening = sample.evening + sample.draft;
@@ -115,7 +116,7 @@ function journey(
       pane
     );
   }
-  async function open(file: string, term: string, expected: string) {
+  async function open(file: string, term: string, expected: string, confirmedAt?: number) {
     key(
       document.activeElement instanceof HTMLElement ? document.activeElement : document.body,
       'k',
@@ -125,11 +126,16 @@ function journey(
       find<HTMLInputElement>('input[aria-label="全文搜索"]'),
     );
     input(field, term);
+    // Before any arrow key, Enter opens the first hit even though none is highlighted.
     const result = await until('search ' + file, () => find('button[data-current]'));
     check(
-      result.textContent?.includes(file) && result.textContent.includes(term),
+      find('small', result)?.textContent?.includes(file) && result.textContent?.includes(term),
       'Wrong search hit',
     );
+    if (confirmedAt !== undefined) {
+      check(result.textContent.includes(sample.turns[0].input), 'Missing new text in snippet');
+      searchMs = performance.now() - confirmedAt;
+    }
     key(field, 'Enter');
     const pane = await until('open ' + file, () => active(file, expected));
     await until('editor ready', () => button('源码', pane));
@@ -284,12 +290,124 @@ function journey(
     pass('recover');
   }
 
-  async function run() {
-    check(
-      (location.protocol === 'tauri:' && location.host === 'localhost') ||
-        (location.protocol === 'http:' && location.host === 'tauri.localhost'),
-      'Unexpected app origin',
+  async function chatJourney() {
+    const [first, second] = sample.turns;
+    const resumed = phase === 'resume';
+    const transcript = '[aria-label="会话内容"]';
+    await until('local catalog', () =>
+      find('[aria-label="知识库导航"]')?.textContent?.includes('2 篇'),
     );
+    if (phase === 'chat') {
+      for (const [index, turn] of sample.turns.entries()) {
+        const field = await until(
+          'composer',
+          () =>
+            find('button[aria-label="发送"][title*="观察记录"]') &&
+            find<HTMLTextAreaElement>(index ? 'textarea[aria-label="继续追问"]' : chat),
+        );
+        input(field, turn.input);
+        (
+          await until('send', () => find<HTMLButtonElement>('button[aria-label="发送"]:enabled'))
+        ).click();
+        await until('answer', () => {
+          const log = find(transcript);
+          return (
+            log?.textContent?.includes(turn.answer) &&
+            log.querySelectorAll('[aria-label="复制回答"]').length === index + 1
+          );
+        });
+        pass('answer' + (index + 1));
+      }
+      return;
+    }
+    if (phase === 'review') {
+      await click(first.input);
+      await until('conversation history', () =>
+        sample.turns.every(({ answer }) => find(transcript)?.textContent?.includes(answer)),
+      );
+      pass('history');
+      await click('整理');
+    } else {
+      await click('本机记忆');
+      await click('未写入');
+      const pending = await until('pending conclusions', () => {
+        const cards = find('[aria-label="本机记忆内容"]')?.querySelectorAll('article');
+        return cards?.length === (resumed ? 1 : 2) && cards;
+      });
+      for (const turn of resumed ? [second] : sample.turns) {
+        check(
+          [...pending].some((row) => row.querySelector('h3')?.textContent === turn.input),
+          'Missing pending conclusion',
+        );
+      }
+      await click('继续整理', pending[0]);
+      pass('pending');
+    }
+    const files = resumed
+      ? [[sample.second, sample.evening, second.input]]
+      : [
+          [sample.first, sample.morning, first.input],
+          [sample.second, sample.evening, second.input],
+        ];
+    const panel = await until('review panel', () => find('[aria-label="整理核对内容"]'));
+    const boxes = await until('review files', () => {
+      const list = panel.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
+      return list.length === files.length && list;
+    });
+    const boxFor = (name: string) =>
+      [...boxes].find(
+        (el) => el.getAttribute('aria-label') === '选择写入，' + name + '，' + sample.vault,
+      );
+    for (const [name, original, addition] of files) {
+      const box = boxFor(name);
+      const card = box?.closest('article');
+      check(
+        box && !box.checked && !box.disabled && card && card.textContent?.includes(addition),
+        'Wrong proposal for ' + name,
+      );
+      await click('查看原文', card);
+      await until('original ' + name, () => card.textContent?.includes(original));
+    }
+    const confirm = find<HTMLButtonElement>('footer button:last-child', panel.parentElement!);
+    check(
+      confirm?.disabled && confirm.textContent === '确认写入 0 篇',
+      'Expected explicit selection',
+    );
+    pass('inspect');
+    if (phase === 'review') {
+      await click('暂不写入');
+      await until('defer', () => !panel.isConnected);
+      pass('defer');
+    } else if (phase === 'commit') {
+      const selected = boxFor(sample.first);
+      check(selected, 'Missing selected file');
+      selected.click();
+      const write = await until('single selection', () => button('确认写入 1 篇'));
+      const confirmedAt = performance.now();
+      write.click();
+      await until('write receipt', () => !panel.isConnected);
+      pass('selected');
+      await open(sample.first, '挂满水珠', sample.morning, confirmedAt);
+      pass('indexed');
+    } else {
+      const close = find<HTMLButtonElement>('button[aria-label="关闭"]', panel.parentElement!);
+      check(close, 'Missing close button');
+      close.click();
+      await until('leave review', () => !panel.isConnected);
+      const saved = await open(sample.first, '水珠', sample.morning);
+      check(
+        find('.ProseMirror', saved)?.textContent === sample.morning + first.input,
+        'Expected exactly one addition',
+      );
+      const untouched = await open(sample.second, '晚风', sample.evening);
+      check(
+        find('.ProseMirror', untouched)?.textContent === sample.evening,
+        'Unselected note changed',
+      );
+      pass('readback');
+    }
+  }
+  async function offlineJourney() {
     await until('offline settings', () => {
       const home = find('[aria-label="知识库对话"]');
       if (!home) return false;
@@ -352,10 +470,20 @@ function journey(
       await agenda(false);
       await recover(await open(sample.second, '晚风', evening));
     }
+  }
+  async function run() {
+    check(
+      (location.protocol === 'tauri:' && location.host === 'localhost') ||
+        (location.protocol === 'http:' && location.host === 'tauri.localhost'),
+      'Unexpected app origin',
+    );
+    if (phase === 'write' || phase === 'restart') await offlineJourney();
+    else await chatJourney();
     document.documentElement.dataset.journey = JSON.stringify({
       phase,
       passed,
       times,
+      searchMs,
       timing: frames ? 'frame' : 'layout',
       visibility: document.visibilityState,
     });

@@ -12,11 +12,30 @@ const desktop = join(root, 'apps/desktop');
 const app = createRequire(join(desktop, 'package.json'));
 const target = resolve(root, process.env.CARGO_TARGET_DIR ?? 'target');
 const ext = platform() === 'win32' ? '.exe' : '';
+const steps = {
+  write: [
+    'home',
+    'search',
+    'rich',
+    'source',
+    'split',
+    'tabs',
+    'project',
+    'guard',
+    'plan',
+    'retain',
+  ],
+  restart: ['conversation', 'markdown', 'schedule', 'recover'],
+  chat: ['answer1', 'answer2'],
+  review: ['history', 'inspect', 'defer'],
+  commit: ['pending', 'inspect', 'selected', 'indexed'],
+  resume: ['pending', 'inspect', 'readback'],
+};
 
 export function mode(args, env) {
-  if (!args.length) return false;
+  if (!args.length || (args.length === 1 && args[0] === '--chat')) return false;
   if (args.length !== 1 || args[0] !== '--frames')
-    throw new Error('Usage: node scripts/native-journey.mjs [--frames | --check-release]');
+    throw new Error('Usage: node scripts/native-journey.mjs [--frames | --chat | --check-release]');
   if (env.GITHUB_ACTIONS !== 'true' || env.RUNNER_ENVIRONMENT !== 'github-hosted') {
     throw new Error('Visible frames require a GitHub-hosted runner');
   }
@@ -31,14 +50,13 @@ export function validate(report, phase, frames, requests) {
     write ? '2' : '1',
     'Expected native close requests and window destruction',
   );
-  assert.deepEqual(
-    report.passed,
-    write
-      ? ['home', 'search', 'rich', 'source', 'split', 'tabs', 'project', 'guard', 'plan', 'retain']
-      : ['conversation', 'markdown', 'schedule', 'recover'],
-  );
+  assert.ok(Object.hasOwn(steps, phase));
+  assert.deepEqual(report.passed, steps[phase]);
   assert.equal(report.timing, frames ? 'frame' : 'layout');
   if (frames) assert.equal(report.visibility, 'visible');
+  if (phase === 'commit') {
+    assert.ok(Number.isFinite(report.searchMs) && report.searchMs >= 0, 'Invalid search time');
+  }
   const times = report.times;
   assert.ok(
     Array.isArray(times) &&
@@ -65,6 +83,103 @@ export function verifyDisk(home, phase) {
     sample.evening + (phase === 'restart' ? sample.draft : '') + '\n',
     'Only explicit recovery may publish the second edit',
   );
+}
+
+// Inspect only the closed process's isolated files. No path is taken from the page.
+export function verifyChatFiles(home, phase) {
+  const written = phase === 'commit' || phase === 'resume';
+  const dir = join(home, sample.vault);
+  const { first, second, morning, evening, turns } = sample;
+  assert.deepEqual(readdirSync(dir).sort(), [first, second].sort());
+  assert.deepEqual(
+    readFileSync(join(dir, first)),
+    Buffer.from(morning + (written ? '\n\n' + turns[0].input : '') + '\n'),
+    'Expected one addition only after confirmation',
+  );
+  assert.deepEqual(
+    readFileSync(join(dir, second)),
+    Buffer.from(evening + '\n'),
+    'Unselected bytes changed',
+  );
+}
+
+export function verifyLedger(phase, { memories, batches, items, applied }, conversationId) {
+  const count = Number(phase === 'commit' || phase === 'resume');
+  assert.equal(batches.length, count);
+  assert.equal(items.length, count);
+  assert.equal(applied.length, count);
+  assert.equal(memories.length, Number(phase !== 'chat'));
+  if (phase === 'chat') return;
+  const [memory] = memories;
+  assert.equal(memory.conversationId, conversationId);
+  assert.equal(memory.items.length, 2);
+  assert.equal(memory.attempts.length, count);
+  const [selected] = sample.turns.map((turn, i) => {
+    const item = memory.items.find((it) => it.text === turn.input);
+    assert.ok(item, 'Missing conclusion');
+    assert.equal(item.kind, 'fact');
+    assert.deepEqual(
+      item.targets.map((t) => t.path),
+      [i ? sample.second : sample.first],
+    );
+    return item;
+  });
+  if (!count) return;
+  const [attempt] = memory.attempts;
+  assert.equal(attempt.entries.length, 1);
+  const [entry] = attempt.entries;
+  assert.deepEqual(entry.owners, [{ itemId: selected.id, version: selected.version }]);
+  assert.equal(batches[0].operation_id, attempt.operationId);
+  assert.equal(batches[0].status, 'completed');
+  assert.equal(items[0].status, 'completed');
+  assert.equal(items[0].path, sample.first);
+  assert.equal(items[0].id, entry.id);
+  assert.equal(items[0].noteId, selected.targets[0].noteId);
+  assert.equal(applied[0].batch_id, batches[0].id);
+  assert.equal(applied[0].note_id, items[0].noteId);
+  assert.equal(applied[0].source_version, entry.sourceVersion);
+}
+
+function verifyChat(home, phase, previous) {
+  verifyChatFiles(home, phase);
+  const { DatabaseSync } = app('node:sqlite');
+  const db = new DatabaseSync(join(home, 'library/state.sqlite3'), { readOnly: true });
+  try {
+    const entries = (area) =>
+      db
+        .prepare('SELECT value FROM local_state WHERE area=?')
+        .all(area)
+        .map((row) => JSON.parse(row.value));
+    const conversations = entries('conversations');
+    assert.equal(conversations.length, 1);
+    const [thread] = conversations;
+    assert.deepEqual(
+      thread.turns.map((t) => ({ input: t.question.text, answer: t.answer.text })),
+      sample.turns,
+    );
+    for (const [i, t] of thread.turns.entries()) {
+      assert.equal(t.state, 'complete');
+      assert.ok(
+        t.used.some((n) => n.path === (i ? sample.second : sample.first)),
+        'Missing retrieved note',
+      );
+    }
+    assert.equal(db.prepare('SELECT count(*) AS total FROM drafts').get().total, 0);
+    const ledger = {
+      memories: entries('memories'),
+      batches: db.prepare('SELECT id, status, operation_id FROM batches').all(),
+      items: db
+        .prepare('SELECT result FROM items')
+        .all()
+        .map((row) => JSON.parse(row.result)),
+      applied: db.prepare('SELECT * FROM applied').all(),
+    };
+    verifyLedger(phase, ledger, thread.scope.conversationId);
+    if (phase === 'resume') assert.deepEqual(ledger, previous, 'Restart changed the write ledger');
+    return ledger;
+  } finally {
+    db.close();
+  }
 }
 
 function environment(home, phase, frames) {
@@ -99,6 +214,8 @@ function checkRelease() {
       'app.lifedesk.journey-test',
       'journey:report',
       'journey:recorded',
+      'journey-chat.invalid',
+      sample.turns[0].input,
       sample.draft,
     ]) {
       assert.ok(!bytes.includes(marker), 'Journey fixture found in production: ' + marker);
@@ -110,6 +227,7 @@ function checkRelease() {
 async function run(args) {
   if (args.length === 1 && args[0] === '--check-release') return checkRelease();
   const frames = mode(args, process.env);
+  const chat = args[0] === '--chat';
   if (!['darwin', 'win32'].includes(platform())) throw new Error('Expected macOS or Windows');
   const executable = join(target, 'debug/examples/native_journey' + ext);
   const options = { cwd: root, stdio: 'inherit' };
@@ -150,8 +268,10 @@ async function run(args) {
       arch(),
       frames ? 'visible' : 'hidden',
     );
-    for (const phase of ['write', 'restart']) {
-      const child = spawn(executable, [phase, ...args], {
+    const phases = chat ? ['chat', 'review', 'commit', 'resume'] : ['write', 'restart'];
+    let ledger;
+    for (const phase of phases) {
+      const child = spawn(executable, [phase, ...(frames ? ['--frames'] : [])], {
         cwd: home,
         env: environment(home, phase, frames),
         windowsHide: !frames,
@@ -161,8 +281,11 @@ async function run(args) {
       const report = JSON.parse(readFileSync(join(home, phase + '.json'), 'utf8'));
       const requests = readFileSync(join(home, phase + '.closed'), 'utf8');
       const p95 = validate(report, phase, frames, requests);
-      verifyDisk(home, phase);
+      if (chat) ledger = verifyChat(home, phase, ledger);
+      else verifyDisk(home, phase);
       console.log('PASS', phase, ...report.passed, 'closed', 'disk');
+      if (phase === 'commit')
+        console.log('Confirmation to visible search hit', report.searchMs.toFixed(2), 'ms');
       if (p95 !== undefined)
         console.log(
           '100 tab switches to',

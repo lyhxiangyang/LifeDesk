@@ -1,0 +1,7 @@
+pnpm-lock.yaml
+**/gen/
+**/target/
+**/dist/
+**/coverage/
+.nx/
+artifacts/

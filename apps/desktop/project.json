@@ -1,0 +1,41 @@
+{
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "name": "desktop",
+  "projectType": "application",
+  "sourceRoot": "apps/desktop/src",
+  "targets": {
+    "dev": {
+      "command": "pnpm --dir apps/desktop exec tauri dev",
+      "continuous": true
+    },
+    "check": {
+      "executor": "nx:run-commands",
+      "options": {
+        "parallel": false,
+        "commands": [
+          "pnpm exec prettier --check .",
+          "pnpm --dir apps/desktop exec tsc --noEmit",
+          "cargo fmt --all -- --check",
+          "cargo clippy --workspace --all-targets --locked -- -D warnings"
+        ]
+      }
+    },
+    "test": {
+      "executor": "nx:run-commands",
+      "options": {
+        "parallel": false,
+        "commands": ["pnpm --dir apps/desktop exec vitest run", "cargo test --workspace --locked"]
+      }
+    },
+    "build": {
+      "command": "pnpm --dir apps/desktop exec tauri build --ci --no-bundle -- --locked"
+    },
+    "package": {
+      "executor": "nx:run-commands",
+      "options": {
+        "env": { "CI": "true" },
+        "command": "pnpm --dir apps/desktop exec tauri build --ci -- --locked"
+      }
+    }
+  }
+}

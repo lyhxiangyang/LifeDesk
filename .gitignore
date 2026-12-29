@@ -1,0 +1,14 @@
+node_modules/
+.nx/
+dist/
+coverage/
+target/
+apps/desktop/src-tauri/gen/
+artifacts/
+*.tsbuildinfo
+*.log
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db

@@ -393,12 +393,14 @@ fn file_lock_is_a_visible_hold_and_release_does_not_retry() {
         .write(true)
         .open(f.root.join("held.md"))
         .unwrap();
-    file.try_lock().unwrap();
+    let lock = FileLock::try_acquire(file).unwrap();
+    #[cfg(unix)]
+    let _duplicate = lock.file.try_clone().unwrap();
     let req = confirm(&preview);
     let batch = f.app.confirm(req.clone()).unwrap();
     assert_ne!(batch.status, "completed");
     assert_eq!(batch.items[0].error.as_ref().unwrap().code, "busy");
-    drop(file);
+    drop(lock);
     assert_eq!(f.app.confirm(req).unwrap(), batch);
     assert_eq!(f.read("held.md"), "old");
     let new_preview = f.app.preview(vec![update(&a, "new")]).unwrap();
@@ -407,6 +409,21 @@ fn file_lock_is_a_visible_hold_and_release_does_not_retry() {
         "completed"
     );
     assert_eq!(f.read("held.md"), "new");
+}
+
+#[test]
+fn dropping_vault_releases_the_instance_lock_even_with_a_duplicate_handle() {
+    let f = Fixture::new();
+    // Model a child temporarily sharing the open file during process creation.
+    let duplicate = f.app.store().unwrap()._instance.file.try_clone().unwrap();
+    assert_eq!(Vault::open(&f.state).err().unwrap().code, "busy");
+
+    drop(f.app);
+    let reopened = Vault::open(&f.state).unwrap();
+    drop(duplicate);
+    assert_eq!(Vault::open(&f.state).err().unwrap().code, "busy");
+    drop(reopened);
+    Vault::open(&f.state).unwrap();
 }
 
 #[test]
@@ -438,6 +455,8 @@ fn partial_failure_stops_before_remaining_items_and_restart_does_not_retry() {
         ["completed", "pending", "pending"]
     );
     assert_eq!(f.read("a.md"), "a");
+    let published = f.root.join("a.md");
+    let modified = published.metadata().unwrap().modified().unwrap();
     assert!(!f.root.join("b.md").exists());
     assert!(!f.root.join("c.md").exists());
     drop(f.app);
@@ -445,7 +464,10 @@ fn partial_failure_stops_before_remaining_items_and_restart_does_not_retry() {
     assert_eq!(app.confirm(request).unwrap(), batch);
     assert_eq!(app.batch(&batch.id).unwrap(), batch);
     assert_eq!(app.recovery_items(&batch.id).unwrap().len(), 2);
+    assert_eq!(fs::read_to_string(&published).unwrap(), "a");
+    assert_eq!(published.metadata().unwrap().modified().unwrap(), modified);
     assert!(!f.root.join("b.md").exists());
+    assert!(!f.root.join("c.md").exists());
 }
 
 #[test]

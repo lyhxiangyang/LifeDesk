@@ -29,9 +29,7 @@ pub(crate) fn identity(file: &File) -> VaultResult<String> {
     Ok(format!("{}:{}", meta.dev(), meta.ino()))
 }
 
-pub(crate) fn reserve(file: &File) -> VaultResult<()> {
-    file.try_lock().map_err(|_| VaultError::busy())
-}
+pub(super) type ReservedFile = crate::FileLock;
 
 impl Dir {
     pub fn root(path: &Path) -> VaultResult<Self> {

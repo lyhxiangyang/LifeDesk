@@ -9,7 +9,9 @@ use rusqlite::{params, Connection, OpenFlags, OptionalExtension, MAIN_DB};
 use serde_json::Value;
 use tempfile::NamedTempFile;
 
-use crate::{model::check_id, StateArea, StateEntry, Store, Vault, VaultError, VaultResult};
+use crate::{
+    model::check_id, FileLock, StateArea, StateEntry, Store, Vault, VaultError, VaultResult,
+};
 
 const APPLICATION_ID: i32 = 0x4c445653;
 const VERSION: i32 = 1;
@@ -61,21 +63,21 @@ impl Vault {
     pub fn open(data_dir: impl AsRef<Path>) -> VaultResult<Self> {
         fs::create_dir_all(&data_dir)?;
         let data_dir = data_dir.as_ref().canonicalize()?;
-        let mut instance = OpenOptions::new()
+        let file = OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .open(data_dir.join("vault.lock"))?;
-        instance.try_lock().map_err(|_| VaultError::busy())?;
-        let db = open_state(&data_dir, &mut instance)?;
+        let mut instance = FileLock::try_acquire(file)?;
+        let db = open_state(&data_dir, &mut instance.file)?;
         let mut store = Store {
             db,
             previews: Default::default(),
             data_dir,
-            _instance: instance,
             #[cfg(test)]
             fault: None,
+            _instance: instance,
         };
         store.reconcile_interrupted()?;
         Ok(Self(Mutex::new(store)))

@@ -47,9 +47,29 @@ struct Store {
     db: rusqlite::Connection,
     previews: HashMap<String, writer::Proposal>,
     data_dir: PathBuf,
-    _instance: File,
     #[cfg(test)]
     fault: Option<tests::Fault>,
+    // Fields drop in declaration order. Keep the lock until SQLite has closed.
+    _instance: FileLock,
+}
+
+struct FileLock {
+    file: File,
+}
+
+impl FileLock {
+    fn try_acquire(file: File) -> VaultResult<Self> {
+        file.try_lock().map_err(|_| VaultError::busy())?;
+        Ok(Self { file })
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // A child being spawned can briefly share the open file on Unix.
+        // Closing just our descriptor would leave its flock in place.
+        let _ = self.file.unlock();
+    }
 }
 
 impl Vault {

@@ -1,7 +1,4 @@
-use std::{
-    collections::{BTreeMap, HashSet},
-    fs::File,
-};
+use std::collections::{BTreeMap, HashSet};
 
 use rusqlite::{params, OptionalExtension};
 
@@ -9,7 +6,7 @@ use crate::{
     journal::{Plan, Step},
     model::{check_id, fingerprint, hash, new_id},
     paths::{check_size, folded, markdown, read_text},
-    platform::{identity, reserve, Dir},
+    platform::{identity, Dir, ReservedFile},
     BatchResult, Change, ConfirmRequest, Draft, NoteSnapshot, Preview, PreviewItem, SaveRequest,
     Store, Vault, VaultError, VaultResult,
 };
@@ -277,7 +274,7 @@ impl Vault {
 
 struct Target {
     dir: Dir,
-    original: Option<File>,
+    original: Option<ReservedFile>,
 }
 
 impl Store {
@@ -360,7 +357,7 @@ impl Store {
                     if file.metadata()?.permissions().readonly() {
                         return Err(VaultError::readonly());
                     }
-                    reserve(&file)?;
+                    let file = ReservedFile::try_acquire(file)?;
                     dir.verify(name, &binding.identity, version)?;
                     Some(file)
                 }
@@ -437,7 +434,7 @@ impl Store {
             let id = target.dir.stage(
                 &step.plan.tmp,
                 step.plan.preview.change.content.as_bytes(),
-                target.original.as_ref(),
+                target.original.as_ref().map(|original| &original.file),
             )?;
             step.plan.staged_id = Some(id);
         }

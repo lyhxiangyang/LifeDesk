@@ -45,12 +45,18 @@ pub(crate) fn identity(file: &File) -> VaultResult<String> {
     ))
 }
 
-pub(crate) fn reserve(file: &File) -> VaultResult<()> {
-    // Writable handles already exclude writers via share_mode. Check for
-    // pre-existing byte-range locks without locking out our verification read.
-    file.try_lock().map_err(|_| VaultError::busy())?;
-    file.unlock()?;
-    Ok(())
+pub(super) struct ReservedFile {
+    pub file: File,
+}
+
+impl ReservedFile {
+    pub fn try_acquire(file: File) -> VaultResult<Self> {
+        // Writable handles already exclude writers via share_mode. Check for
+        // pre-existing byte-range locks without locking out our verification read.
+        file.try_lock().map_err(|_| VaultError::busy())?;
+        file.unlock()?;
+        Ok(Self { file })
+    }
 }
 
 fn wide(path: &Path) -> Vec<u16> {

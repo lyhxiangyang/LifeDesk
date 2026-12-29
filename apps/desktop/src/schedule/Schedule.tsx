@@ -196,7 +196,7 @@ export function Schedule(props: ScheduleProps) {
     else if (owner === value.id) setCurrent(undefined);
   }
   const navigation = index && { index, dated, selected, select };
-  const month = dated && (dates.filter as string) === 'month';
+  const month = dated && dates.filter === 'month';
   function addPlan() {
     const day =
       month || (dated && dates.filter === 'day')

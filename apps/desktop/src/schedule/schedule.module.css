@@ -171,6 +171,7 @@
 }
 .monthControls {
   display: flex;
+  flex: none;
   align-items: center;
 }
 .views {
@@ -983,7 +984,7 @@
 @media (max-width: 839px) {
   .toolbar[data-month='true'] {
     display: grid;
-    grid-template-columns: var(--nav-offset, 0px) 1fr auto;
+    grid-template-columns: var(--nav-offset, 0px) 1fr clamp(90px, 100vw - 270px, 160px);
     grid-template-rows: 56px 40px;
     gap: 0 6px;
     padding: 0 10px 4px;

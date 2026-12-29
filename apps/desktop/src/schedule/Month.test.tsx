@@ -52,14 +52,7 @@ async function mount(active = true, summary = false) {
   await act(async () => {
     root.render(
       <>
-        <Schedule
-          api={api as DesktopApi}
-          active={active}
-          goHome={vi.fn()}
-          openSettings={vi.fn()}
-          globalSearch={vi.fn()}
-          newChat={vi.fn()}
-        />
+        <Schedule api={api as DesktopApi} active={active} goHome={vi.fn()} newChat={vi.fn()} />
         {summary && <HomeSchedule api={api as DesktopApi} active={false} goSchedule={vi.fn()} />}
       </>,
     );

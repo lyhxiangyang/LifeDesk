@@ -240,6 +240,24 @@
 .card > .row:first-child {
   min-height: 36px;
 }
+.panel .serviceChoice {
+  padding: 9px 12px;
+  text-align: left;
+  font-weight: 400;
+}
+.serviceAddress {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 18px;
+}
+.serviceAddress > span {
+  display: inline-block;
+  max-width: 100%;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
 .indent {
   padding-left: 28px;
 }

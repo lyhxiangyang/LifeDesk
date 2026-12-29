@@ -235,7 +235,7 @@ export function Popover({ view, overlay }: { view: View; overlay: NonNullable<Ov
       ) : (
         <>
           <p className={s.description}>
-            仅向 {serviceLabel(overlay.append.service, view.state.settings?.services ?? [], true)}
+            仅向 {serviceLabel(overlay.append.service, view.state.settings?.services ?? [], true)}{' '}
             发送以下原问题及该服务获准的命中片段。本次不附带历史、草稿或记忆。
           </p>
           <p className={s.excerpt}>{overlay.append.turn.question.text}</p>

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
-import { serviceLabel } from '../assistant/labels';
+import { serviceDetails } from '../assistant/labels';
 import { codeOf, explain } from './common';
 import { type Choice, generate, type Generated, type Intent, locked } from './generate';
 import { Library } from './Library';
@@ -203,11 +203,30 @@ function Session(props: OrganizePanelProps) {
         >
           <div className={s.card}>
             <p>只向所选服务发送本次输入，不带笔记、聊天和记忆。</p>
-            {view.data.services.map((choice) => (
-              <button key={choice.id} onClick={() => void start({ mode: 'record', choice })}>
-                {serviceLabel(choice, view.data.services, true)}
-              </button>
-            ))}
+            {view.data.services.map((choice) => {
+              const { label, name, account, model, endpoint, suffix } = serviceDetails(
+                choice,
+                view.data.services,
+              );
+              const address = endpoint.split('/');
+              return (
+                <button
+                  className={s.serviceChoice}
+                  key={choice.id}
+                  aria-label={label}
+                  onClick={() => void start({ mode: 'record', choice })}
+                >
+                  <strong>{name}</strong> · 账户 {account} · 模型 {model}
+                  <span className={s.serviceAddress} dir="ltr">
+                    <span>{address.slice(0, 3).join('/')}</span>
+                    {address.slice(3).map((part, i) => (
+                      <span key={i}>/{part}</span>
+                    ))}
+                    {suffix && <span>{suffix}</span>}
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </Frame>
       ) : view.kind === 'consent' ? (

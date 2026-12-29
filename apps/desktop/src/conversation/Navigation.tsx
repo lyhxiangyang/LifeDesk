@@ -1,3 +1,5 @@
+import { useLayoutEffect, useRef } from 'react';
+import type { Service } from '../assistant';
 import { serviceLabel } from '../assistant/labels';
 import { selectedIds, serviceFor } from './context';
 import { running } from './session';
@@ -153,7 +155,13 @@ export function Sidebar({ view }: { view: View }) {
   );
 }
 
-export function Header({ view }: { view: View }) {
+export function Header({
+  view,
+  onVisibleService,
+}: {
+  view: View;
+  onVisibleService?: (service: Service | null) => void;
+}) {
   const {
     host,
     state: { current, settings },
@@ -162,6 +170,29 @@ export function Header({ view }: { view: View }) {
   } = view;
   const service = serviceFor(settings, current, host);
   const services = settings?.services ?? [];
+  const label = service && serviceLabel(service, services);
+  const labelRef = useRef<HTMLSpanElement>(null);
+  const single = 'note' in host;
+  useLayoutEffect(() => {
+    if (!onVisibleService) return;
+    const el = labelRef.current;
+    if (!el || !host.active || compact || single || !service || label === service.name) {
+      onVisibleService(null);
+      return;
+    }
+    // A wide window can still truncate the distinguishing part beside a docked panel.
+    const measure = () => {
+      const visible =
+        el.clientWidth > 0 &&
+        el.scrollWidth <= el.clientWidth &&
+        getComputedStyle(el).visibility === 'visible';
+      onVisibleService(visible ? service : null);
+    };
+    measure();
+    const watcher = new ResizeObserver(measure);
+    watcher.observe(el);
+    return () => watcher.disconnect();
+  }, [onVisibleService, host.active, compact, single, home, service, label]);
   const ids = selectedIds(current, host);
   const serviceEntry = service && (
     <Button
@@ -169,7 +200,9 @@ export function Header({ view }: { view: View }) {
       title={serviceLabel(service, services, true)}
       onClick={() => host.openSettings('services')}
     >
-      <span className={s.ellipsis}>{serviceLabel(service, services)}</span>
+      <span ref={labelRef} className={s.ellipsis}>
+        {label}
+      </span>
       <Icon name="down" />
     </Button>
   );

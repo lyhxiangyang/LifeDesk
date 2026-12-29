@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef } from 'react';
+import type { Service } from '../assistant';
 import { serviceLabel } from '../assistant/labels';
 import { MemoryReferences } from '../organize/MemoryReferences';
 import { outdated, serviceFor } from './context';
@@ -15,7 +16,15 @@ function resizeInput(el: HTMLTextAreaElement) {
   el.style.height = el.scrollHeight + 'px';
 }
 
-export function Composer({ view, centered }: { view: View; centered: boolean }) {
+export function Composer({
+  view,
+  centered,
+  visibleService,
+}: {
+  view: View;
+  centered: boolean;
+  visibleService?: Service | null;
+}) {
   const {
     host,
     session,
@@ -110,7 +119,7 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
         )
       )}
       <div className={centered ? s.centerBox : s.compose}>
-        {namesake && (
+        {namesake && (single || compact || visibleService !== service) && (
           <Button
             className={s.destination}
             title={details ?? undefined}

@@ -197,6 +197,7 @@
 .toolbar .selectScope {
   cursor: pointer;
   flex: 0 1 158px;
+  overflow: hidden;
   text-overflow: ellipsis;
   border: 1px solid #e4e2da;
   border-radius: 9px;

@@ -308,7 +308,15 @@ describe('desktop window interactions', () => {
     await click('选择');
     expect(get('[data-notes]')).toBeNull();
     await click('创建');
-    await input('[name=name]', '乙库');
+    expect(get<HTMLInputElement>('[name=name]').placeholder).toContain('个人笔记');
+    const submit = button('选择存放位置') as HTMLButtonElement;
+    expect(submit.disabled).toBe(true);
+    await input('[name=name]', '  　');
+    expect(submit.disabled).toBe(true);
+    await click(submit);
+    expect(mocks.api.createVault).not.toHaveBeenCalled();
+    await input('[name=name]', ' 乙库 ');
+    expect(submit.disabled).toBe(false);
     await click('选择存放位置');
     expect(mocks.api.createVault).toHaveBeenCalledWith('乙库');
     expect(get('[data-notes]').dataset.notes).toBe('b');

@@ -74,6 +74,7 @@ export function Shell({
   const [documentRequest, setDocumentRequest] = useState<NoteRequest | BrowseRequest | null>(null);
   const [visitedSchedule, setVisitedSchedule] = useState(false);
   const [opening, setOpening] = useState(false);
+  const [hasVaultName, setHasVaultName] = useState(false);
   const [vaultError, setVaultError] = useState('');
   const [reviewed, setReviewed] = useState(false);
   const [importHidden, setImportHidden] = useState(false);
@@ -197,6 +198,7 @@ export function Shell({
   const openVault = useCallback(
     (mode: VaultMode) => {
       if (operations.maintaining() || finishVault.current) return Promise.resolve();
+      setHasVaultName(false);
       setVaultError('');
       setModal({ kind: 'vault', mode });
       return new Promise<void>((resolve) => {
@@ -437,7 +439,15 @@ export function Shell({
               <h2>新建知识库</h2>
               <label>
                 知识库名称
-                <input data-initial="" name="name" required autoComplete="off" disabled={opening} />
+                <input
+                  data-initial=""
+                  name="name"
+                  placeholder="个人笔记"
+                  required
+                  autoComplete="off"
+                  disabled={opening}
+                  onChange={(event) => setHasVaultName(!!event.currentTarget.value.trim())}
+                />
               </label>
               <p>选择存放位置后，将创建同名文件夹。</p>
               {vaultError && <p role="alert">{vaultError}</p>}
@@ -445,7 +455,7 @@ export function Shell({
                 <button type="button" onClick={dismiss} disabled={opening}>
                   取消
                 </button>
-                <button className={s.primary} disabled={opening}>
+                <button className={s.primary} disabled={opening || !hasVaultName}>
                   选择存放位置
                 </button>
               </div>

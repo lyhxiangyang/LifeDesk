@@ -156,33 +156,22 @@
   align-items: center;
   box-sizing: border-box;
 }
-.wb-header,
 .wb-status,
 .wb-tabs {
   background: var(--wb-sunk);
   border-bottom: 1px solid var(--wb-rule);
 }
 .wb-header {
-  height: 50px;
-  padding: 0 16px;
+  height: 56px;
+  padding: 0 24px 0 calc(24px + var(--nav-offset, 0px));
   gap: 12px;
+  border-bottom: 1px solid #f1efe9;
 }
-.wb-brand {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  margin-right: 14px;
-}
-.wb-brand b {
-  font:
-    600 14px system-ui,
-    sans-serif;
-}
-.wb-brand span {
-  border-left: 1px solid var(--wb-heavy);
-  padding-left: 7px;
-  color: var(--wb-secondary);
-  font-size: 12px;
+.wb-header h1 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
 }
 .wb-segment {
   display: inline-flex;
@@ -192,12 +181,6 @@
   padding: 3px;
   background: #dee4e0;
   border-radius: 8px;
-}
-.wb-header .wb-segment {
-  align-self: center;
-}
-.wb-header[data-platform='mac'] .wb-segment {
-  margin-left: auto;
 }
 .wb-segment button {
   padding: 0 15px;
@@ -271,14 +254,14 @@
 .wb-pane {
   flex-direction: column;
 }
-.wb-directory {
-  box-sizing: border-box;
-  flex: 0 0 240px;
-  border-right: 1px solid var(--wb-rule);
-  gap: 2px;
-  background: var(--wb-paper);
-  padding: 12px 10px;
+.wb-side {
+  background: transparent;
 }
+.wb-directory {
+  gap: 2px;
+  overflow: auto;
+}
+
 .wb-directory-head {
   gap: 3px;
   min-height: 28px;
@@ -319,7 +302,7 @@
 }
 .wb-tree {
   flex: 1;
-  min-height: 0;
+  min-height: 60px;
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -686,19 +669,6 @@
   padding: 14px 20px;
   border-top: 1px solid var(--wb-rule);
 }
-.wb-drawer[open] {
-  display: flex;
-  flex-direction: column;
-  inset: 0 auto 0 0;
-  margin: auto 0;
-  height: calc(100vh - 32px);
-  width: min(268px, calc(100vw - 24px));
-  border-radius: 0;
-}
-.wb-drawer .wb-directory {
-  flex: 1;
-  background: white;
-}
 @media (max-width: 1119px) {
   .wb-header {
     gap: 8px;
@@ -715,13 +685,9 @@
   }
 }
 @media (max-width: 839px) {
-  .wb-brand,
   .wb-header kbd,
   .wb-status span:last-child {
     display: none;
-  }
-  .wb-header[data-platform='mac'] .wb-segment {
-    margin-left: 0;
   }
   .wb-root .wb-search {
     width: auto;
@@ -739,17 +705,20 @@
     height: 20vh;
   }
 }
-@media (max-width: 590px) {
+@media (max-width: 665px) {
   .wb-search span,
-  .wb-record span,
+  .wb-record span {
+    display: none;
+  }
+}
+@media (max-width: 590px) {
   .wb-home-tab span,
   .wb-path button:not(.wb-location) span {
     display: none;
   }
   .wb-header {
-    padding: 0 8px;
+    padding: 0 8px 0 calc(8px + var(--nav-offset, 0px));
     gap: 4px;
-    height: 46px;
   }
   .wb-segment button {
     padding: 0 8px;

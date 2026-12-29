@@ -15,6 +15,7 @@ const ext = platform() === 'win32' ? '.exe' : '';
 const steps = {
   write: [
     'home',
+    'chat-return',
     'search',
     'rich',
     'source',
@@ -23,10 +24,13 @@ const steps = {
     'project',
     'guard',
     'plan',
+    'calendar-guard',
+    'calendar',
+    'note-return',
     'retain',
   ],
-  restart: ['conversation', 'markdown', 'schedule', 'recover'],
-  chat: ['answer1', 'answer2'],
+  restart: ['conversation', 'markdown', 'schedule', 'calendar-restart', 'recover'],
+  chat: ['answer1', 'thread-return', 'answer2'],
   review: ['history', 'inspect', 'defer'],
   commit: ['pending', 'inspect', 'selected', 'indexed'],
   resume: ['pending', 'inspect', 'readback'],
@@ -47,7 +51,7 @@ export function validate(report, phase, frames, requests) {
   const write = phase === 'write';
   assert.equal(
     requests,
-    write ? '2' : '1',
+    write ? '3' : '1',
     'Expected native close requests and window destruction',
   );
   assert.ok(Object.hasOwn(steps, phase));
@@ -140,11 +144,50 @@ export function verifyLedger(phase, { memories, batches, items, applied }, conve
   assert.equal(applied[0].source_version, entry.sourceVersion);
 }
 
-function verifyChat(home, phase, previous) {
-  verifyChatFiles(home, phase);
+function readState(home, inspect) {
   const { DatabaseSync } = app('node:sqlite');
   const db = new DatabaseSync(join(home, 'library/state.sqlite3'), { readOnly: true });
   try {
+    return inspect(db);
+  } finally {
+    db.close();
+  }
+}
+
+export function verifySchedule({ projects, plans }, day) {
+  assert.match(day, /^\d{4}-\d{2}-\d{2}$/);
+  assert.deepEqual(
+    projects.map((p) => p.title),
+    [sample.project],
+  );
+  assert.equal(plans.length, 2, 'Expected one project plan and one retained event');
+  const plan = plans.find((p) => p.title === sample.plan);
+  const event = plans.find((p) => p.title === sample.revised);
+  assert.ok(
+    plan?.completedAt && plan.projectId === projects[0].id && plan.date === '',
+    'Project plan changed',
+  );
+  assert.ok(event?.completedAt && event.projectId === null, 'Missing completed standalone event');
+  assert.equal(event.date, day, 'Event saved on the wrong day');
+}
+
+function verifyCalendar(home, report, previous) {
+  return readState(home, (db) => {
+    const row = db
+      .prepare('SELECT value FROM local_state WHERE area=? AND key=?')
+      .get('schedule', 'agenda');
+    assert.ok(row, 'Missing schedule in local storage');
+    const data = JSON.parse(row.value);
+    verifySchedule(data, report.eventDay);
+    if (report.phase === 'restart')
+      assert.deepEqual(data, previous, 'Restart changed the schedule');
+    return data;
+  });
+}
+
+function verifyChat(home, phase, previous) {
+  verifyChatFiles(home, phase);
+  return readState(home, (db) => {
     const entries = (area) =>
       db
         .prepare('SELECT value FROM local_state WHERE area=?')
@@ -177,9 +220,7 @@ function verifyChat(home, phase, previous) {
     verifyLedger(phase, ledger, thread.scope.conversationId);
     if (phase === 'resume') assert.deepEqual(ledger, previous, 'Restart changed the write ledger');
     return ledger;
-  } finally {
-    db.close();
-  }
+  });
 }
 
 function environment(home, phase, frames) {
@@ -217,6 +258,7 @@ function checkRelease() {
       'journey-chat.invalid',
       sample.turns[0].input,
       sample.draft,
+      sample.revised,
     ]) {
       assert.ok(!bytes.includes(marker), 'Journey fixture found in production: ' + marker);
     }
@@ -282,7 +324,10 @@ async function run(args) {
       const requests = readFileSync(join(home, phase + '.closed'), 'utf8');
       const p95 = validate(report, phase, frames, requests);
       if (chat) ledger = verifyChat(home, phase, ledger);
-      else verifyDisk(home, phase);
+      else {
+        verifyDisk(home, phase);
+        ledger = verifyCalendar(home, report, ledger);
+      }
       console.log('PASS', phase, ...report.passed, 'closed', 'disk');
       if (phase === 'commit')
         console.log('Confirmation to visible search hit', report.searchMs.toFixed(2), 'ms');

@@ -200,8 +200,6 @@ function screen(host: Host, session: ChatSession, compact = false): View {
     compact,
     summary: { exists: false, pending: 0, written: 0 },
     home: !('note' in host) && !state.current.turns.length,
-    sidebar: !compact,
-    toggleSidebar: vi.fn(),
     show: vi.fn(),
     start: vi.fn(),
     choose: vi.fn(),

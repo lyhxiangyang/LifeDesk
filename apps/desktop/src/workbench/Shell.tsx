@@ -19,47 +19,14 @@ export function useNarrow(width: number) {
 }
 
 export function Header({
-  globalSearch,
-  goSchedule,
   newChat,
-  openSettings,
-  goHome,
-  expanded,
-  toggle,
-}: Pick<WorkbenchProps, 'goHome' | 'globalSearch' | 'goSchedule' | 'newChat' | 'openSettings'> & {
-  expanded: boolean;
-  toggle: () => void;
-}) {
+  globalSearch,
+}: Pick<WorkbenchProps, 'globalSearch' | 'newChat'>) {
   const mac = typeof navigator !== 'undefined' && /Mac/.test(navigator.platform);
   const mod = mac ? '⌘' : 'Ctrl+';
   return (
-    <header className="wb-header" data-platform={mac ? 'mac' : 'windows'}>
-      {mac && (
-        <div className="wb-brand">
-          <Icon name="brand" size={17} />
-          <b>LifeDesk</b>
-          <span>知行空间</span>
-        </div>
-      )}
-      <button
-        className="wb-icon"
-        aria-expanded={expanded}
-        aria-label="切换目录"
-        title="切换目录"
-        onClick={toggle}
-      >
-        <Icon name={mac ? 'sidebar' : 'menu'} size={16} />
-      </button>
-      <nav className="wb-segment" aria-label="一级导航">
-        <button aria-current="page" onClick={() => goHome()}>
-          <Icon name="books" />
-          知识库
-        </button>
-        <button onClick={goSchedule}>
-          <Icon name="schedule" />
-          日程
-        </button>
-      </nav>
+    <header className="wb-header">
+      <h1>笔记工作区</h1>
       <button
         className="wb-search"
         title="搜索所有知识库"
@@ -69,9 +36,6 @@ export function Header({
         <Icon name="search" />
         <span>搜索所有知识库</span>
         <kbd>{mod}K</kbd>
-      </button>
-      <button className="wb-icon" title="设置" aria-label="设置" onClick={() => openSettings()}>
-        <Icon name="settings" size={16} />
       </button>
       <button
         className="wb-action wb-record"

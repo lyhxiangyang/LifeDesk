@@ -24,6 +24,53 @@ export function shift(day: string, days: number) {
   return validDay(value) ? value : day;
 }
 
+export function shiftMonth(day: string, delta: -1 | 1) {
+  const date = new Date(day + 'T00:00:00Z');
+  const selected = date.getUTCDate();
+  // Go to the last day first so that January 31 never rolls into March.
+  date.setUTCMonth(date.getUTCMonth() + delta + 1, 0);
+  date.setUTCDate(Math.min(selected, date.getUTCDate()));
+  const value = date.toISOString().slice(0, 10);
+  return validDay(value) ? value : day;
+}
+
+export function monthWeeks(day: string) {
+  const cursor = new Date(day.slice(0, 7) + '-01T00:00:00Z');
+  const offset = (cursor.getUTCDay() + 6) % 7;
+  cursor.setUTCMonth(cursor.getUTCMonth() + 1, 0);
+  const rows = Math.ceil((offset + cursor.getUTCDate()) / 7);
+  cursor.setUTCDate(1 - offset);
+  return Array.from({ length: rows }, () =>
+    Array.from({ length: 7 }, () => {
+      const year = cursor.getUTCFullYear();
+      const value = year > 0 && year <= 9999 ? cursor.toISOString().slice(0, 10) : null;
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+      return value;
+    }),
+  );
+}
+
+let chinese: Intl.DateTimeFormat | undefined;
+export function lunarLabel(day: string) {
+  try {
+    chinese ??= new Intl.DateTimeFormat('zh-CN-u-ca-chinese', {
+      timeZone: 'UTC',
+      month: 'long',
+      day: 'numeric',
+    });
+    // Some WebViews accept the locale but silently substitute the Gregorian calendar.
+    if (chinese.resolvedOptions().calendar !== 'chinese') return '';
+    const parts = chinese.formatToParts(new Date(day + 'T00:00:00Z'));
+    const n = Number(parts.find((part) => part.type === 'day')?.value);
+    if (n === 1) return parts.find((part) => part.type === 'month')?.value ?? '';
+    if (!Number.isInteger(n) || n < 2 || n > 30) return '';
+    if (n === 20 || n === 30) return n === 20 ? '二十' : '三十';
+    return (n <= 10 ? '初' : n < 20 ? '十' : '廿') + '十一二三四五六七八九'[n % 10];
+  } catch {
+    return '';
+  }
+}
+
 export function displayDay(day: string, year = false) {
   const [y, m, d] = day.split('-');
   return (year ? y + ' 年 ' : '') + Number(m) + ' 月 ' + Number(d) + ' 日';

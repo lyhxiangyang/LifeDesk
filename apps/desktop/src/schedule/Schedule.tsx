@@ -1,4 +1,5 @@
 import { useLayoutEffect, useState } from 'react';
+import { SidePane, useNavigation, useNavigationLock } from '../shell/Navigation';
 import type { DesktopApi } from '../bridge';
 import { useSchedule } from './hooks';
 import { displayDay, dueText } from './calendar';
@@ -8,15 +9,7 @@ import { Editor, makePlan, makeProject, type EditorEntry } from './Editor';
 import { Dates, type DateView } from './Dates';
 import { ProjectView, type Target } from './Plans';
 import styles from './schedule.module.css';
-import settings from './icons/settings.svg';
-import brand from './icons/brand.svg';
-import menu from './icons/menu.svg';
-import sidebar from './icons/sidebar.svg';
-import library from './icons/library.svg';
-import schedule from './icons/schedule.svg';
-import search from './icons/search.svg';
 import write from './icons/write.svg';
-import back from './icons/back.svg';
 import add from './icons/add.svg';
 import create from './icons/create.svg';
 import calendar from './icons/calendar.svg';
@@ -26,8 +19,6 @@ export interface ScheduleProps {
   active: boolean;
   goHome: (vaultId?: string) => void;
   newChat: () => void;
-  openSettings: (section?: string) => void;
-  globalSearch: () => void;
 }
 
 type Scope = string | null | undefined;
@@ -62,11 +53,10 @@ function Sidebar({
         </button>
       )}
       <h3>我的项目</h3>
-      {index.data.projects.length === 0 && (
-        <button type="button" className={styles.link} onClick={() => open(makeProject())}>
-          新建第一个项目
-        </button>
-      )}
+      <button type="button" className={styles.link} onClick={() => open(makeProject())}>
+        <img src={add} alt="" />
+        新建项目
+      </button>
       {index.data.projects.map((project) => {
         const stats = index.progress.get(project.id)!;
         return (
@@ -144,17 +134,18 @@ function Selector({ index, dated, selected, select }: Navigation) {
 }
 
 export function Schedule(props: ScheduleProps) {
-  const { api, active, goHome, openSettings, globalSearch, newChat } = props;
+  const { api, active, goHome, newChat } = props;
+  const frame = useNavigation();
   const agenda = useSchedule(api, active);
   const { index, today } = agenda;
-  const [aside, toggleAside] = useState(true);
+  const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [dated, setDated] = useState(false);
-  const [dates, setDates] = useState<DateView>({ scope: undefined, filter: 'recent' });
+  const [dates, setDates] = useState<DateView>({ scope: undefined, filter: 'month' });
   const [current, setCurrent] = useState<Scope>();
   const [entry, setEntry] = useState<EditorEntry | null>(null);
+  useNavigationLock(active && !!entry);
   const [target, reveal] = useState<Target | null>(null);
   const windows = typeof navigator !== 'undefined' && navigator.platform.startsWith('Win');
-  const shortcut = windows ? 'Ctrl+' : '⌘';
   const project =
     current === null
       ? undefined
@@ -165,7 +156,9 @@ export function Schedule(props: ScheduleProps) {
   const locked = !index || agenda.saving || agenda.error?.kind === 'read';
 
   const open = (item: EditorEntry) => {
-    if (!locked) setEntry(item);
+    if (locked) return;
+    frame?.close();
+    setEntry(item);
   };
   function showProject(id: Scope, planId?: string) {
     setCurrent(id);
@@ -179,7 +172,8 @@ export function Schedule(props: ScheduleProps) {
     }
   }, [active, agenda.store]);
   function select(id: Scope) {
-    if (dated) setDates({ ...dates, scope: id });
+    frame?.close();
+    if (dated) setDates({ ...dates, scope: id, unscheduled: false });
     else showProject(id);
   }
   function saved(value: EditorEntry, removed: boolean) {
@@ -187,6 +181,10 @@ export function Schedule(props: ScheduleProps) {
     if ('projectId' in value) {
       if (!removed && !dated) showProject(value.projectId, value.id);
       if (!removed && dated) {
+        if (dates.filter === 'month') {
+          setDates({ ...dates, day: value.date || dates.day, unscheduled: !value.date });
+          return;
+        }
         const filter = !value.date ? 'undated' : 'day';
         setDates({
           scope: scope === undefined ? undefined : value.projectId,
@@ -198,57 +196,30 @@ export function Schedule(props: ScheduleProps) {
     else if (owner === value.id) setCurrent(undefined);
   }
   const navigation = index && { index, dated, selected, select };
+  const month = dated && dates.filter === 'month';
+  function addPlan() {
+    const day =
+      month || (dated && dates.filter === 'day')
+        ? (dates.day ?? today)
+        : dated && dates.filter === 'undated'
+          ? ''
+          : today;
+    open(makePlan(month ? (scope ?? null) : null, null, day));
+  }
+
   return (
-    <div className={styles.shell} data-win={windows || undefined} data-aside={aside}>
-      <header className={styles.top}>
-        {!windows && (
-          <span className={styles.brand}>
-            <img src={brand} alt="" />
-            LifeDesk<span>知行空间</span>
-          </span>
-        )}
-        <button
-          type="button"
-          className={styles.drawer}
-          aria-pressed={aside}
-          aria-label="显示项目侧栏"
-          onClick={() => toggleAside(!aside)}
-          title="切换项目侧栏"
-        >
-          <img src={windows ? menu : sidebar} alt="" />
-        </button>
-        <nav aria-label="主导航">
-          <button type="button" onClick={() => goHome()}>
-            <img src={library} alt="" />
-            知识库
+    <div className={styles.shell} data-win={windows || undefined}>
+      <SidePane page="schedule" add={addPlan} disabled={locked}>
+        <div className={styles.shell + ' ' + styles.side} data-win={windows || undefined}>
+          {navigation && <Sidebar {...navigation} today={today} open={open} />}
+        </div>
+      </SidePane>
+      <header className={styles.toolbar} data-month={month}>
+        {month ? <div ref={setToolbar} className={styles.monthControls} /> : <h1>日程</h1>}
+        <div className={styles.views} role="group" aria-label="日程视图">
+          <button type="button" aria-pressed={dated} onClick={() => setDated(true)}>
+            按日期
           </button>
-          <span aria-current="page">
-            <img src={schedule} alt="" />
-            日程
-          </span>
-        </nav>
-        <button
-          type="button"
-          className={styles.search}
-          onClick={globalSearch}
-          aria-label="搜索所有知识库"
-        >
-          <img src={search} alt="" />
-          <span>搜索所有知识库</span>
-          <kbd>{shortcut}K</kbd>
-        </button>
-        <button type="button" onClick={() => openSettings()} aria-label="设置" title="设置">
-          <img src={settings} alt="" />
-        </button>
-        <button type="button" className={styles.write} onClick={newChat} aria-label="记下新知识">
-          <img src={write} alt="" />
-          <span>记下新知识</span>
-          <kbd>{shortcut}N</kbd>
-        </button>
-      </header>
-      <header className={styles.toolbar}>
-        <h1>日程</h1>
-        <div className={styles.tabs} role="group" aria-label="日程视图">
           <button
             type="button"
             aria-pressed={!dated}
@@ -256,54 +227,53 @@ export function Schedule(props: ScheduleProps) {
           >
             按项目
           </button>
-          <button type="button" aria-pressed={dated} onClick={() => setDated(true)}>
-            按日期
-          </button>
         </div>
         {navigation && <Selector {...navigation} />}
         <div className={styles.actions}>
-          <button type="button" className={styles.back} onClick={() => goHome()}>
-            <img src={back} alt="" />
-            返回知识库
-          </button>
+          {frame?.compact && (
+            <>
+              <button
+                type="button"
+                className={styles.add}
+                aria-label="添加日程"
+                title="添加日程"
+                disabled={locked}
+                onClick={addPlan}
+              >
+                <img src={add} alt="" />
+                <span>
+                  添加<span>日程</span>
+                </span>
+              </button>
+              <button
+                type="button"
+                className={styles.primary}
+                aria-label="新建项目"
+                title="新建项目"
+                disabled={locked}
+                onClick={() => open(makeProject())}
+              >
+                <img src={create} alt="" />
+                <span>新建项目</span>
+              </button>
+            </>
+          )}
           <button
             type="button"
-            className={styles.add}
-            disabled={locked}
-            onClick={() =>
-              open(
-                makePlan(
-                  null,
-                  null,
-                  dated && dates.filter === 'day'
-                    ? (dates.day ?? today)
-                    : dated && dates.filter === 'undated'
-                      ? ''
-                      : today,
-                ),
-              )
-            }
+            className={styles.write}
+            onClick={newChat}
+            aria-label="记下新知识"
+            title="记下新知识"
           >
-            <img src={add} alt="" />
-            添加日程
-          </button>
-          <button
-            type="button"
-            className={styles.primary}
-            disabled={locked}
-            onClick={() => open(makeProject())}
-          >
-            <img src={create} alt="" />
-            新建项目
+            <img src={write} alt="" />
           </button>
         </div>
       </header>
       {index && navigation ? (
         <div className={styles.workspace}>
-          {aside && <Sidebar {...navigation} today={today} open={open} />}
           {dated ? (
             <Dates
-              {...{ agenda, index, open, showProject }}
+              {...{ agenda, index, open, showProject, toolbar }}
               view={{ ...dates, scope }}
               setView={setDates}
             />
@@ -311,25 +281,33 @@ export function Schedule(props: ScheduleProps) {
             <ProjectView
               key={owner === null ? 'independent' : 'project:' + owner}
               {...{ agenda, index, open, project }}
-              active={active && !entry}
+              active={active && !entry && !frame?.drawer}
               reveal={target}
               showStandalone={() => showProject(null)}
               showDates={() => {
-                setDates({ ...dates, scope: owner, filter: 'recent' });
+                setDates({ scope: owner, day: dates.day, filter: 'month' });
                 setDated(true);
               }}
             />
           )}
         </div>
       ) : (
-        <div className={styles.empty}>
+        <div className={styles.empty} aria-busy={!agenda.error}>
+          {!agenda.error && <div className={styles.placeholder} aria-hidden="true" />}
           <Feedback agenda={agenda} />
+          {agenda.error && (
+            <button type="button" className={styles.link} onClick={() => goHome()}>
+              返回知识库
+            </button>
+          )}
         </div>
       )}
-      <footer className={styles.status}>
-        {index && <Feedback agenda={agenda} />}
-        <span>仅本机保存</span>
-      </footer>
+      {index && (!month || agenda.error || agenda.undo || agenda.saving) && (
+        <footer className={styles.status}>
+          <Feedback agenda={agenda} />
+          <span>仅本机保存</span>
+        </footer>
+      )}
       {entry && index && (
         <Editor {...{ entry, agenda, index, active, saved }} close={() => setEntry(null)} />
       )}

@@ -9,7 +9,8 @@ import {
   useSyncExternalStore,
 } from 'react';
 import type { Draft, NoteInfo, NoteSnapshot } from '../bridge';
-import { Dialog, Icon } from './controls';
+import { SidePane, useNavigation, useNavigationLock } from '../shell/Navigation';
+import { Icon } from './controls';
 import { Directory } from './Directory';
 import { explain, keyOf, type NoteSession } from './document';
 import { Notebook, type Side } from './notebook';
@@ -24,17 +25,7 @@ const locationOf = (info: NoteInfo) => ({ vaultId: info.vaultId, path: parentOf(
 
 export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
   function Workbench(props, ref) {
-    const {
-      api,
-      active,
-      vaults,
-      catalogs,
-      request,
-      browseRequest,
-      goHome,
-      openSettings,
-      renderNoteChat,
-    } = props;
+    const { api, active, vaults, catalogs, request, browseRequest, goHome, renderNoteChat } = props;
     const latest = useRef(props);
     useLayoutEffect(() => {
       latest.current = props;
@@ -49,17 +40,16 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
     const [reveal, setReveal] = useState<Location | null>(null);
     const [panel, setPanel] = useState<Panel | null>(null);
     const [chat, setChat] = useState<NoteSnapshot | null>(null);
-    const [pinned, setPinned] = useState(true);
-    const [drawer, setDrawer] = useState(false);
+    const navigation = useNavigation();
+    const drawer = navigation?.drawer;
+    const closeDrawer = navigation?.close;
+    const showDirectory = navigation?.open;
+    useNavigationLock(active && book.locked);
     const [refreshing, setRefreshing] = useState(false);
     const [notice, setNotice] = useState('');
     const busy = useRef(false);
     const narrow = useNarrow(839);
-    const compact = useNarrow(1119);
-    const directoryVisible = pinned && !compact;
-    useEffect(() => {
-      if (!compact) setDrawer(false);
-    }, [compact]);
+    const compact = navigation?.compact ?? false;
     const target = vaults.some((v) => v.id === location.vaultId)
       ? location
       : { vaultId: vaults[0]?.id ?? '', path: '' };
@@ -160,7 +150,7 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
         const alreadyOpen = book.tabs.has(keyOf(info));
         const tab = await book.open(info, draft);
         if (!tab) return;
-        setDrawer(false);
+        if (latest.current.active) closeDrawer?.();
         setNotice('');
         setChat(null);
         if (!tab.missing) {
@@ -176,7 +166,7 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
         revealPath(locationOf(tab.info));
         return tab;
       },
-      [book, revealPath],
+      [book, revealPath, closeDrawer],
     );
     const navigate = useCallback(
       (info: NoteInfo) => {
@@ -188,10 +178,9 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
     const browse = useCallback(
       (where: Location) => {
         revealPath(where);
-        if (compact) setDrawer(true);
-        else setPinned(true);
+        showDirectory?.();
       },
-      [compact, revealPath],
+      [showDirectory, revealPath],
     );
 
     useEffect(() => {
@@ -209,7 +198,7 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
         const where = { vaultId: browseRequest.vaultId ?? vaults[0]?.id ?? '', path: '' };
         // A fresh vault has no files to pick. Keep the first-note action in view.
         if (compact && !book.current && (browseRequest.created || !where.vaultId)) {
-          setDrawer(false);
+          closeDrawer?.();
           revealPath(where);
         } else browse(where);
       }
@@ -222,6 +211,7 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
       panel,
       vaults,
       compact,
+      closeDrawer,
       book,
       revealPath,
     ]);
@@ -265,15 +255,18 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
       }
     }, [book, loadDrafts]);
 
-    const openVault = useCallback((mode: 'new' | 'open') => {
-      setDrawer(false);
-      void latest.current.openVault(mode).catch((error) => setNotice(explain(error)));
-    }, []);
+    const openVault = useCallback(
+      (mode: 'new' | 'open') => {
+        closeDrawer?.();
+        void latest.current.openVault(mode).catch((error) => setNotice(explain(error)));
+      },
+      [closeDrawer],
+    );
 
     const add = useCallback(() => {
-      setDrawer(false);
+      closeDrawer?.();
       setPanel({ type: 'create', location: target });
-    }, [target]);
+    }, [target, closeDrawer]);
 
     function created(where: Location, note?: NoteInfo) {
       revealPath(where);
@@ -378,19 +371,12 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
       [book, focus],
     );
     const review = useCallback((tab: NoteSession) => setPanel({ type: 'review', tab }), []);
-    const directorySettings = useCallback(
-      (section?: string) => {
-        setDrawer(false);
-        openSettings(section);
-      },
-      [openSettings],
-    );
     const directoryHome = useCallback(
       (id?: string) => {
-        setDrawer(false);
+        closeDrawer?.();
         goHome(id);
       },
-      [goHome],
+      [goHome, closeDrawer],
     );
 
     useEffect(() => {
@@ -408,7 +394,8 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
         if (
           target instanceof Element &&
           target !== document.body &&
-          !root.current?.contains(target)
+          !root.current?.contains(target) &&
+          !target.closest('[data-drawer="false"]')
         )
           return;
         if (chat && event.key === 'Escape' && !root.current?.querySelector('[aria-modal="true"]')) {
@@ -456,7 +443,6 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
         openVault={openVault}
         refreshing={refreshing}
         refresh={refresh}
-        openSettings={directorySettings}
         goHome={directoryHome}
       />
     );
@@ -494,13 +480,11 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
         hidden={!(props.visible ?? active)}
         inert={!active || book.locked}
       >
-        <Header
-          {...props}
-          expanded={directoryVisible || drawer}
-          toggle={() => (compact ? setDrawer(true) : setPinned((value) => !value))}
-        />
+        <Header {...props} />
+        <SidePane page="notes">
+          <div className="wb-root wb-side">{directory}</div>
+        </SidePane>
         <div className="wb-body">
-          {directoryVisible && directory}
           <main className="wb-main">
             <Tabs
               book={book}
@@ -576,7 +560,7 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
                           >
                             新建文件夹
                           </button>
-                          {!directoryVisible && (
+                          {compact && (
                             <button className="wb-text" onClick={() => browse(target)}>
                               浏览目录
                             </button>
@@ -623,11 +607,6 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
           </main>
         </div>
         <StatusBar {...props} />
-        {active && drawer && compact && !panel && (
-          <Dialog title="知识库目录" drawer close={() => setDrawer(false)}>
-            {directory}
-          </Dialog>
-        )}
         {panel && (
           <Panels
             active={active}

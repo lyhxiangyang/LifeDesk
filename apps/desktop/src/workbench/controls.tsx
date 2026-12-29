@@ -63,7 +63,6 @@ export function Dialog({
   children,
   close,
   wide = false,
-  drawer = false,
   busy = false,
   active = true,
 }: {
@@ -71,7 +70,6 @@ export function Dialog({
   children: ReactNode;
   close: () => void;
   wide?: boolean;
-  drawer?: boolean;
   busy?: boolean;
   active?: boolean;
 }) {
@@ -87,7 +85,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
-      className={'wb-dialog' + (wide ? ' wb-wide' : '') + (drawer ? ' wb-drawer' : '')}
+      className={'wb-dialog' + (wide ? ' wb-wide' : '')}
       aria-labelledby={label}
       aria-busy={busy}
       onCancel={(event) => {
@@ -99,7 +97,6 @@ export function Dialog({
       }}
     >
       <header className="wb-dialog-title">
-        {drawer && <Icon name="sidebar" size={16} />}
         <h2 id={label}>{title}</h2>
         <button className="wb-icon" aria-label="关闭" disabled={busy} onClick={close}>
           <Icon name="close" />

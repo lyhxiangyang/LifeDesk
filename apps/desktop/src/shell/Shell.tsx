@@ -40,6 +40,7 @@ const Settings = deferred(
 
 type Route = 'chat' | 'notes' | 'schedule';
 type ChatRequest = { nonce: string; vaultId?: string };
+type BrowseRequest = ChatRequest & { created?: boolean };
 type NoteRequest = { nonce: string; note: NoteInfo };
 type VaultMode = 'new' | 'open';
 type Modal =
@@ -68,7 +69,7 @@ export function Shell({
   const [modal, setModal] = useState<Modal | null>(null);
   const [history, setHistory] = useState<string[]>([]);
   const [chat, setChat] = useState<ChatRequest | null>(null);
-  const [documentRequest, setDocumentRequest] = useState<NoteRequest | ChatRequest | null>(null);
+  const [documentRequest, setDocumentRequest] = useState<NoteRequest | BrowseRequest | null>(null);
   const [visitedSchedule, setVisitedSchedule] = useState(false);
   const [opening, setOpening] = useState(false);
   const [vaultError, setVaultError] = useState('');
@@ -108,8 +109,8 @@ export function Shell({
     navigate('schedule');
   }, [navigate]);
   const onBrowse = useCallback(
-    (vaultId?: string) => {
-      setDocumentRequest({ nonce: String(++counter.current), vaultId });
+    (vaultId?: string, created = false) => {
+      setDocumentRequest({ nonce: String(++counter.current), vaultId, created });
       navigate('notes');
     },
     [navigate],
@@ -162,7 +163,7 @@ export function Shell({
         if (vault) {
           library.register(vault);
           dismiss();
-          onBrowse(vault.id);
+          onBrowse(vault.id, !!name);
         } else if (!name) dismiss();
       } catch (error) {
         setVaultError(localError(error));
@@ -203,7 +204,13 @@ export function Shell({
       event.stopPropagation();
       if (modal || exit || event.repeat || document.querySelector('dialog[open]')) return;
       // Conversation overlays own the current action, including pending writes.
-      if (!section && document.querySelector('[aria-modal="true"]')) return;
+      if (
+        !section &&
+        [...document.querySelectorAll('[aria-modal="true"]')].some(
+          (panel) => !panel.closest('[inert],[hidden]'),
+        )
+      )
+        return;
       if (key === 'k') globalSearch();
       if (key === 'n') newChat();
       if (key === ',') openSettings();

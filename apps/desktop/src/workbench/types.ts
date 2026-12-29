@@ -9,7 +9,7 @@ export interface WorkbenchProps {
   vaults: VaultInfo[];
   catalogs: Record<string, Catalog>;
   request: { nonce: string; note: NoteInfo } | null;
-  browseRequest?: { nonce: string; vaultId?: string } | null;
+  browseRequest?: { nonce: string; vaultId?: string; created?: boolean } | null;
   refresh(vaultId?: string): Promise<void>;
   updated(note: NoteInfo): void;
   onViewed(note: NoteInfo): void;

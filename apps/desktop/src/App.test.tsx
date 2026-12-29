@@ -54,6 +54,7 @@ vi.mock('./workbench', () => ({
     return (
       <div
         data-notes={p.request?.note.id ?? p.browseRequest?.vaultId}
+        data-created={p.browseRequest?.created}
         data-nonce={p.request?.nonce}
       >
         <button onClick={() => p.goHome()}>原会话</button>
@@ -295,6 +296,18 @@ if (typeof document !== 'undefined') {
     await click('选择存放位置');
     expect(mocks.api.createVault).toHaveBeenCalledWith('乙库');
     expect(get('[data-notes]').dataset.notes).toBe('b');
+    expect(get('[data-notes]').dataset.created).toBe('true');
+  });
+  test('only a foreground conversation dialog owns the global shortcuts', async () => {
+    await mount();
+    const overlay = document.createElement('div');
+    overlay.setAttribute('aria-modal', 'true');
+    get('[data-chat]').append(overlay);
+    await key('k', { ctrlKey: true });
+    expect(get('[aria-label="全文搜索"]')).toBeNull();
+    await click('浏览');
+    await key('k', { ctrlKey: true });
+    expect(get('[aria-label="全文搜索"]')).not.toBeNull();
   });
   test('a missing keydown composition flag and repeated shortcuts cannot reset the chat', async () => {
     await mount();

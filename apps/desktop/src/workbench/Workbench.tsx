@@ -205,9 +205,25 @@ export const Workbench = forwardRef<WorkbenchHandle, WorkbenchProps>(
       if (request) navigate(request.note);
       else if (browseRequest) {
         setChat(null);
-        browse({ vaultId: browseRequest.vaultId ?? vaults[0]?.id ?? '', path: '' });
+        const where = { vaultId: browseRequest.vaultId ?? vaults[0]?.id ?? '', path: '' };
+        // A fresh vault has no files to pick. Keep the first-note action in view.
+        if (compact && !book.current && (browseRequest.created || !where.vaultId)) {
+          setDrawer(false);
+          revealPath(where);
+        } else browse(where);
       }
-    }, [active, request, browseRequest, browse, navigate, panel, vaults]);
+    }, [
+      active,
+      request,
+      browseRequest,
+      browse,
+      navigate,
+      panel,
+      vaults,
+      compact,
+      book,
+      revealPath,
+    ]);
 
     useEffect(() => {
       if (!active) return;

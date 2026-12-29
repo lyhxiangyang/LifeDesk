@@ -39,6 +39,47 @@ jobs:
           LIFEDESK_INSTALL_IMAGE: ${{ matrix.os }}
           LIFEDESK_INSTALL_TEMP: ${{ runner.temp }}
         run: node scripts/verify-install.mjs
+      - name: Measure search on ten thousand synthetic notes
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        timeout-minutes: 12
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          set -euo pipefail
+          if ! cargo run --release --locked -p lifedesk-search --example baseline \
+            > artifacts/search-baseline.csv 2> artifacts/search-baseline.stderr.log; then
+            cat artifacts/search-baseline.stderr.log >&2
+            exit 1
+          fi
+          cat artifacts/search-baseline.csv
+          cat artifacts/search-baseline.stderr.log >&2
+      - name: Check and run the five large synthetic workloads
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        timeout-minutes: 25
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          set -euo pipefail
+          cargo test --release --workspace --locked -- --ignored --list \
+            | tr -d '\r' | sed -n 's/: test$//p' | LC_ALL=C sort > target/ignored-tests.txt
+          diff -u - target/ignored-tests.txt <<'TESTS'
+          command_tests::operations::ten_thousand_imported_notes_are_searchable_with_links_and_a_durable_report
+          command_tests::ten_thousand_notes_index_incrementally
+          oversized_note_is_diagnosed_and_copied_without_truncation
+          ten_thousand_notes
+          tests::ten_thousand_note_scan_and_incremental_reads
+          TESTS
+          cargo test --release --workspace --locked -- --ignored --test-threads=1 --nocapture \
+            2>&1 | tee artifacts/large-sample-tests.log
+          cd artifacts
+          reports=(search-baseline.csv search-baseline.stderr.log large-sample-tests.log)
+          if command -v sha256sum >/dev/null; then
+            sha256sum "${reports[@]}" >> SHA256SUMS
+          else
+            shasum -a 256 "${reports[@]}" >> SHA256SUMS
+          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LifeDesk-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}

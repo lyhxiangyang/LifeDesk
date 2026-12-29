@@ -70,6 +70,22 @@ pnpm 工作区包含 `apps/*` 和 `packages/*`。Nx 目标定义在 `apps/deskto
 
 检查不覆盖界面内容、输入法、真实笔记读写、升级回退或公证。Windows 使用运行器现有权限，标准用户环境仍需单独验证。
 
+### 手动验收的万篇样本
+
+仅手动运行 Package desktop 时，macOS 和 Windows 在安装检查通过后、上传前各执行两项发布模式验收。每项使用两个编译任务，测试串行执行。标签触发的打包流程保持原有检查。测量使用合成内容和独立临时目录，无需指定知识库。
+
+1. 搜索基线构造分布在三个库中的一万篇笔记，记录建索引耗时、索引大小、预热后 100 次检索、10 次单字查询和 20 次失效更新到重新命中的耗时。原始样本见 `search-baseline.csv`，单位为微秒。平台、SQLite 版本和毫秒级 P95 等汇总见 `search-baseline.stderr.log`。这些数据反映本地索引性能，不含界面渲染。
+2. 核对默认跳过的测试清单后运行五项专项，覆盖万篇目录扫描与增量读取、桌面增量索引、万篇导入、挂载项目导入后的检索与反链及报告、超过 32 MiB 的笔记流式复制。输出见 `large-sample-tests.log`。清单变化或测试失败会停止本次手动验收，耗时仅作记录。
+
+这三份文件随手动构建产物上传，摘要追加到 `SHA256SUMS`。在完成冻结安装的仓库根目录中，可用 Bash（Windows 使用 Git Bash）手动复跑。先核对清单，确认仍只有上述五项再执行最后一条命令。
+
+```bash
+export CARGO_BUILD_JOBS=2
+cargo run --release --locked -p lifedesk-search --example baseline
+cargo test --release --workspace --locked -- --ignored --list
+cargo test --release --workspace --locked -- --ignored --test-threads=1 --nocapture
+```
+
 ## 下载后校验
 
 解开 Actions 下载的外层压缩包，在包含 `SHA256SUMS` 的目录内操作。先确认 `build.json` 的提交与预期构建一致。

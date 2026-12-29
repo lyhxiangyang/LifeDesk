@@ -25,6 +25,8 @@ jobs:
         run: pnpm check --outputStyle=stream
       - name: Run frontend, packaging and Rust tests
         run: pnpm test --outputStyle=stream
+      - name: Test installer verification with isolated samples
+        run: node --test scripts/verify-install.test.mjs
       - name: Run editor regressions in WKWebView or WebView2
         shell: bash
         timeout-minutes: 5
@@ -41,9 +43,21 @@ jobs:
         run: |
           node --test scripts/native-webview.test.mjs
           node scripts/native-webview.mjs
+      - name: Exercise the desktop UI and native close recovery across restarts
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        shell: bash
+        timeout-minutes: 6
+        env:
+          CARGO_BUILD_JOBS: '2'
+        run: |
+          node --test scripts/native-journey.test.mjs
+          node scripts/native-journey.mjs --frames
       - name: Build the native client
         run: pnpm build --outputStyle=stream
       - name: Check release assets and executable for native IPC test code
         run: node scripts/native-webview.mjs --check-release
+      - name: Check release assets and executable for UI test code
+        if: runner.os == 'macOS' || runner.os == 'Windows'
+        run: node scripts/native-journey.mjs --check-release
       - name: Check that the client process stays running
         run: node scripts/smoke-client.mjs

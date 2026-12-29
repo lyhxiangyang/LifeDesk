@@ -3,5 +3,10 @@
   "identifier": "main",
   "description": "Local desktop window. Native dialogs are handled by Rust.",
   "windows": ["main"],
-  "permissions": ["local-desktop"]
+  "permissions": [
+    "local-desktop",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-destroy"
+  ]
 }

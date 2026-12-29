@@ -4,6 +4,8 @@ mod command_tests;
 mod commands;
 mod desktop;
 mod index;
+#[cfg(target_os = "macos")]
+mod menu;
 mod storage;
 
 use commands::Host;
@@ -80,7 +82,10 @@ fn local_page(url: &tauri::Url) -> bool {
 }
 
 pub fn run() {
-    handlers(tauri::Builder::default())
+    let builder = handlers(tauri::Builder::default());
+    #[cfg(target_os = "macos")]
+    let builder = menu::install(builder);
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("local-navigation")
@@ -142,6 +147,24 @@ mod tests {
         let windows = &context.config().app.windows;
         assert_eq!(windows.len(), 1);
         assert_eq!(windows[0].label, "main");
+        assert_eq!(windows[0].theme, Some(tauri::Theme::Light));
         assert!(windows[0].visible);
+    }
+
+    #[test]
+    fn only_main_has_the_local_commands_and_close_handshake() {
+        let capability: serde_json::Value =
+            serde_json::from_str(include_str!("../capabilities/main.json")).unwrap();
+        assert_eq!(capability["windows"], serde_json::json!(["main"]));
+        assert!(capability.get("remote").is_none());
+        assert_eq!(
+            capability["permissions"],
+            serde_json::json!([
+                "local-desktop",
+                "core:event:allow-listen",
+                "core:event:allow-unlisten",
+                "core:window:allow-destroy"
+            ])
+        );
     }
 }

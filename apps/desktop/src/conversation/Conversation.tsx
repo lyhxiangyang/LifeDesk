@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { SidePane, useNavigationLock } from '../shell/Navigation';
 import type { Service } from '../assistant';
 import { conversationSummary } from './presentation';
 import { ChatSession } from './session';
@@ -82,7 +83,6 @@ function Frame({ host }: { host: Host }) {
     summary: View['summary'];
   } | null>(null);
   const summary = memory?.id === id && memory.revision === memoryRevision ? memory.summary : null;
-  const [collapsed, setCollapsed] = useState(false);
   const [visibleService, setVisibleService] = useState<Service | null>(null);
   const [width, setWidth] = useState(1200);
   const root = useRef<HTMLDivElement>(null);
@@ -90,7 +90,6 @@ function Frame({ host }: { host: Host }) {
   const single = 'note' in host;
   const compact = single || width < 840;
   const docked = !compact && !!panel && panel.action.mode !== 'library';
-  const sidebar = !compact && !collapsed && (!docked || width >= 1130);
   const home = !single && !current.turns.length;
   const centered =
     home &&
@@ -100,6 +99,7 @@ function Frame({ host }: { host: Host }) {
     (!state.settings || !!serviceFor(state.settings, current, host));
   const modal = !!overlay || !!panel || state.preparing;
   const wasModal = useRef(false);
+  useNavigationLock(host.active && (modal || state.deleting));
 
   useLayoutEffect(() => {
     const el = root.current;
@@ -163,15 +163,7 @@ function Frame({ host }: { host: Host }) {
     summary,
     compact,
     home,
-    sidebar,
     show: setOverlay,
-    toggleSidebar: () => {
-      if (compact) setOverlay(overlay === 'navigation' ? null : 'navigation');
-      else {
-        setCollapsed(!collapsed);
-        setOverlay(null);
-      }
-    },
     start: () => {
       setOverlay(null);
       session.start();
@@ -216,7 +208,11 @@ function Frame({ host }: { host: Host }) {
           }
         }}
       >
-        {sidebar && <Sidebar view={view} />}
+        {!single && (
+          <SidePane page="chat">
+            <Sidebar view={view} />
+          </SidePane>
+        )}
         <section className={s.main} aria-label={single ? '与本篇对话' : '知识库对话'}>
           <Header view={view} onVisibleService={setVisibleService} />
           <div className={s.body} key={id}>

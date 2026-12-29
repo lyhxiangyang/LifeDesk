@@ -59,7 +59,7 @@ export function Button({ className = '', ...props }: ComponentProps<'button'>) {
 }
 
 export type Overlay =
-  'navigation' | 'history' | 'scope' | 'local' | { delete: Thread } | { append: Append } | null;
+  'history' | 'scope' | 'local' | { delete: Thread } | { append: Append } | null;
 export type View = {
   host: Host;
   session: ChatSession;
@@ -67,8 +67,6 @@ export type View = {
   summary: { exists: boolean; pending: number; written: number } | null;
   compact: boolean;
   home: boolean;
-  sidebar: boolean;
-  toggleSidebar(): void;
   show(overlay: Overlay): void;
   start(): void;
   choose(thread: Thread): void;

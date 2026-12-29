@@ -5,10 +5,7 @@ import { keyOf } from './document';
 import { directoryTree, fileName, parentOf, titleOf, type Branch } from './paths';
 import type { Location, WorkbenchProps } from './types';
 
-interface DirectoryProps extends Pick<
-  WorkbenchProps,
-  'vaults' | 'catalogs' | 'openSettings' | 'goHome'
-> {
+interface DirectoryProps extends Pick<WorkbenchProps, 'vaults' | 'catalogs' | 'goHome'> {
   current?: NoteInfo;
   location: Location;
   reveal: Location | null;
@@ -35,7 +32,6 @@ export const Directory = memo(function Directory({
   add,
   openVault,
   goHome,
-  openSettings,
   refresh,
   refreshing,
 }: DirectoryProps) {
@@ -240,10 +236,6 @@ export const Directory = memo(function Directory({
           </button>
         </div>
       )}
-      <button className="wb-entry" onClick={() => openSettings()}>
-        <Icon name="settings" size={16} />
-        设置
-      </button>
     </nav>
   );
 });

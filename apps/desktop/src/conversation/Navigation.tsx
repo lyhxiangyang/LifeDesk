@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { useNavigation } from '../shell/Navigation';
 import type { Service } from '../assistant';
 import { serviceLabel } from '../assistant/labels';
 import { selectedIds, serviceFor } from './context';
@@ -48,6 +49,7 @@ export function ThreadButton({ thread, view }: { thread: Thread; view: View }) {
 
 export function Sidebar({ view }: { view: View }) {
   const { host, home, summary, show } = view;
+  const navigation = useNavigation();
   if ('note' in host) return null;
   function go(action: () => void) {
     show(null);
@@ -98,31 +100,18 @@ export function Sidebar({ view }: { view: View }) {
     </section>
   );
   return (
-    <nav className={s.nav} aria-label="知识库导航">
-      <div className={s.brand}>
-        <Button onClick={() => go(() => host.onBrowse())}>
-          <Icon name="brand" />
-          知行空间
-        </Button>
-        <Button aria-label="收起侧栏" onClick={view.toggleSidebar}>
-          <Icon name="collapse" />
-        </Button>
-      </div>
-      <Button className={s.navCurrent} title="回到工作区" onClick={() => go(() => host.onBrowse())}>
-        <Icon name="vault" />
-        知识库
-      </Button>
-      <Button className={s.navRoute} onClick={() => go(host.goSchedule)}>
-        <Icon name="calendar" />
-        日程
-      </Button>
-      {(!home || !view.sidebar) && (
-        <Button className={s.newButton} onClick={view.start}>
-          <Icon name="add" />
-          新对话 · 记新知识
-        </Button>
-      )}
-      <div className={s.rule} />
+    <nav
+      className={s.root + ' ' + s.nav}
+      aria-label="知识库导航"
+      onClick={(event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('button') &&
+          !event.target.closest('[aria-label="日程摘要"]')
+        )
+          navigation?.close();
+      }}
+    >
       <div className={s.navScroll}>
         {home ? vaults : recent}
         {home ? recent : vaults}
@@ -141,16 +130,8 @@ export function Sidebar({ view }: { view: View }) {
             ))}
           </div>
         )}
-        {view.compact && host.scheduleSummary}
+        {view.compact && navigation?.drawer && host.scheduleSummary}
       </div>
-      <Button className={s.navRoute} onClick={() => go(host.globalSearch)}>
-        <Icon name="search" />
-        查找笔记
-      </Button>
-      <Button className={s.navRoute} onClick={() => go(() => host.openSettings())}>
-        <Icon name="settings" />
-        设置
-      </Button>
     </nav>
   );
 }
@@ -235,10 +216,6 @@ export function Header({
   if (compact)
     return (
       <header className={s.compactHead}>
-        <Button onClick={view.toggleSidebar} aria-label="展开导航">
-          <Icon name="collapse" />
-          知行空间
-        </Button>
         {!home && <Button onClick={view.start}>新对话</Button>}
         <Button disabled={running(current)} onClick={view.library}>
           本机记忆
@@ -248,11 +225,6 @@ export function Header({
 
   return (
     <header className={home ? s.top : s.tabs}>
-      {!view.sidebar && (
-        <Button aria-label="展开导航" onClick={view.toggleSidebar}>
-          <Icon name="collapse" />
-        </Button>
-      )}
       {home ? (
         <Button onClick={() => host.onBrowse(current.scope.vaultId ?? undefined)}>
           <span className={s.ellipsis}>

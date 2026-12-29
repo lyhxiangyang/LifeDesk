@@ -4,7 +4,7 @@ import { serviceLabel } from '../assistant/labels';
 import { deferred } from '../deferred';
 import { selectedIds, serviceFor } from './context';
 import { history } from './presentation';
-import { Sidebar, ThreadButton } from './Navigation';
+import { ThreadButton } from './Navigation';
 import { LocalNote } from './LocalNote';
 import { running } from './session';
 import { titleOf, type Thread } from './types';
@@ -189,12 +189,6 @@ export function Popover({ view, overlay }: { view: View; overlay: NonNullable<Ov
     if (!deleting) show(null);
   };
   if (overlay === 'local') return <LocalNote view={view} />;
-  if (overlay === 'navigation')
-    return (
-      <Dialog active={host.active} label="导航" outer={s.scrim} className={s.drawer} close={close}>
-        <Sidebar view={view} />
-      </Dialog>
-    );
   const label =
     overlay === 'scope'
       ? '检索范围'

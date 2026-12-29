@@ -1,0 +1,24 @@
+name: Set up desktop builds
+description: Install the pinned Node, pnpm and Rust toolchains on native desktop runners.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: .node-version
+        package-manager-cache: false
+    - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+    - name: Verify the host and install locked dependencies
+      shell: bash
+      run: |
+        rustup toolchain install --no-self-update
+        rustc -vV
+        case "$RUNNER_OS/$RUNNER_ARCH" in
+          macOS/ARM64) expected=aarch64-apple-darwin ;;
+          Windows/X64) expected=x86_64-pc-windows-msvc ;;
+          *) echo "Unsupported desktop runner" >&2; exit 1 ;;
+        esac
+        test "$(rustc --print host-tuple | tr -d '\r')" = "$expected"
+        node --version
+        pnpm --version
+        pnpm install --frozen-lockfile

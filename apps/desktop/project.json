@@ -24,7 +24,11 @@
       "executor": "nx:run-commands",
       "options": {
         "parallel": false,
-        "commands": ["pnpm --dir apps/desktop exec vitest run", "cargo test --workspace --locked"]
+        "commands": [
+          "pnpm --dir apps/desktop exec vitest run",
+          "node --test scripts/package.test.mjs",
+          "cargo test --workspace --locked"
+        ]
       }
     },
     "build": {

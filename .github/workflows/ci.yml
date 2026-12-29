@@ -1,0 +1,31 @@
+name: Desktop CI
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-26, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-desktop
+      - name: Check formatting, TypeScript, rustfmt and Clippy
+        run: pnpm check --outputStyle=stream
+      - name: Run frontend, packaging and Rust tests
+        run: pnpm test --outputStyle=stream
+      - name: Build the native client
+        run: pnpm build --outputStyle=stream
+      - name: Check that the client process stays running
+        run: node scripts/smoke-client.mjs

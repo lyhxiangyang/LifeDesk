@@ -173,7 +173,7 @@ export function Schedule(props: ScheduleProps) {
   }, [active, agenda.store]);
   function select(id: Scope) {
     frame?.close();
-    if (dated) setDates({ ...dates, scope: id });
+    if (dated) setDates({ ...dates, scope: id, unscheduled: false });
     else showProject(id);
   }
   function saved(value: EditorEntry, removed: boolean) {
@@ -285,7 +285,7 @@ export function Schedule(props: ScheduleProps) {
               reveal={target}
               showStandalone={() => showProject(null)}
               showDates={() => {
-                setDates({ ...dates, scope: owner, filter: 'month' });
+                setDates({ scope: owner, day: dates.day, filter: 'month' });
                 setDated(true);
               }}
             />

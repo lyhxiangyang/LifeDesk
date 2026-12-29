@@ -235,6 +235,37 @@ it('keeps the draft on a failed write and allows clearing its date without leavi
   expect(button('编辑「修理风筝」')).toBeDefined();
 });
 
+it.each(['filter', 'project link'])(
+  'clears a stale undated notice on a scope change via %s',
+  async (via) => {
+    const project = { ...makeProject(), title: '阳台' };
+    disk.projects.push(project);
+    disk.plans.push({ ...makePlan(project.id, null, '2026-12-03'), title: '选花盆' });
+    await mount();
+    await click('按日期');
+    await click('在 2026-12-03 添加日程');
+    await fill(title, '散步');
+    await click('清除日期和时间');
+    await click('创建');
+    expect(button('查看未排期')).toBeDefined();
+
+    const scope = get<HTMLSelectElement>('[aria-label="选择项目或独立日程"]');
+    if (via === 'filter') {
+      await act(async () => {
+        scope.value = 'id:' + project.id;
+        scope.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    } else {
+      await click('按项目');
+      await click('按日期查看');
+    }
+    expect(scope.value).toBe('id:' + project.id);
+    expect(cell('2026-12-03').textContent).toContain('选花盆');
+    expect(host.textContent).not.toContain('查看未排期');
+    expect(write).toHaveBeenCalledOnce();
+  },
+);
+
 it('preserves an in-progress calendar draft when hidden and releases its guard on cancel', async () => {
   await mount();
   await click('按日期');

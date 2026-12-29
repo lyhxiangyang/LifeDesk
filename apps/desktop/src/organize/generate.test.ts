@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import type { AssistantRequest, AssistantResult } from '../assistant';
+import { serviceLabel } from '../assistant/labels';
 import { generate, type Context, type Intent } from './generate';
 import { inspectReference, reference, save } from './memory';
 import { conclusions, mergeItems, parseProposals } from './protocol';
@@ -82,6 +83,35 @@ test('ambiguous direct recording waits for one explicit recipient, without forwa
     notes: [],
     input: ctx.action.input,
   });
+});
+test('identifiable recording destinations remain display-only after choosing a namesake', async () => {
+  const { ctx, settings, send, store } = setup();
+  ctx.action = { id: 'new', mode: 'record', input: '退款与库存' };
+  settings.services = settings.services.map((service, i) => ({
+    ...service,
+    name: '本地样本',
+    endpoint: 'https://example.invalid/deployment-' + i + '/chat/completions',
+  }));
+  const result = await propose(ctx);
+  if (!('services' in result)) throw Error('expected a choice before sending');
+  const labels = result.services.map((s) => serviceLabel(s, result.services, true));
+  expect(new Set(labels).size).toBe(2);
+  expect(labels[1]).toContain(settings.services[1].endpoint);
+  expect(send).not.toHaveBeenCalled();
+  const choice = result.services[1];
+  await propose(ctx, { mode: 'record', choice });
+  expect(send).toHaveBeenCalledOnce();
+  const request = send.mock.calls[0][0];
+  expect(request).toMatchObject({
+    serviceId: choice.id,
+    recipientId: choice.recipientId,
+    input: ctx.action.input,
+    history: [],
+    notes: [],
+    memories: [],
+    scope: { vaultIds: [], vaultId: null },
+  });
+  expect(JSON.stringify([request, ...store.values()])).not.toContain('example.invalid');
 });
 test('a second local lookup detects other vaults hidden by a truncated result list', async () => {
   const { ctx, send, search, a } = setup();

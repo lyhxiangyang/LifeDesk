@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
+import { serviceLabel } from '../assistant/labels';
 import { codeOf, explain } from './common';
 import { type Choice, generate, type Generated, type Intent, locked } from './generate';
 import { Library } from './Library';
@@ -204,7 +205,7 @@ function Session(props: OrganizePanelProps) {
             <p>只向所选服务发送本次输入，不带笔记、聊天和记忆。</p>
             {view.data.services.map((choice) => (
               <button key={choice.id} onClick={() => void start({ mode: 'record', choice })}>
-                {choice.name} · {choice.account} · {choice.model}
+                {serviceLabel(choice, view.data.services, true)}
               </button>
             ))}
           </div>

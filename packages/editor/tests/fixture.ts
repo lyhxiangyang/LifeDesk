@@ -20,8 +20,16 @@ export const sample = [
   '- [x] 查验缆绳',
   '',
   '> 雨歇，潮来。',
-].join('\r\n').replace('巡检。\r\n', '巡检。\r\n\r\n').replace('-->\r\n', '-->\r\n\r\n')
+]
+  .join('\r\n')
+  .replace('巡检。\r\n', '巡检。\r\n\r\n')
+  .replace('-->\r\n', '-->\r\n\r\n');
 
-export const longSample = sample + '\r\n\r\n' + Array.from({ length: 124 }, (_, i) =>
-  '第' + (i + 1) + '站，' + '云层散开后，远方的船影在灯塔前逐渐清晰。'.repeat(5)
-).join('\r\n\r\n') + '\r\n'
+export const longSample =
+  sample +
+  '\r\n\r\n' +
+  Array.from(
+    { length: 124 },
+    (_, i) => '第' + (i + 1) + '站，' + '云层散开后，远方的船影在灯塔前逐渐清晰。'.repeat(5),
+  ).join('\r\n\r\n') +
+  '\r\n';

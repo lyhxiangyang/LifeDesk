@@ -3,19 +3,19 @@
 React 19 的受控 Markdown 编辑器。包入口是 ESM 源码，宿主需要编译 TypeScript、JSX 和 CSS。组件自带局部样式，外层提供高度。默认进入正文，源码视图编辑完整字符串。
 
 ```tsx
-import { MarkdownEditor } from '@lifedesk/editor'
+import { MarkdownEditor } from '@lifedesk/editor';
 
 <MarkdownEditor
   documentId={note.id}
   value={draft}
   readOnly={note.locked}
-  onChange={next => setDraft(next)}
+  onChange={(next) => setDraft(next)}
   onSave={(next, id) => saveDraft(id, next)}
   onCompositionChange={(active, id) => pauseAutosave(id, active)}
   onPasteImage={(file, id) => writeAttachment(id, file)}
   onResolveImage={(path, id) => readAttachment(id, path)}
   onOpenLink={(href, id) => openNote(id, href)}
-/>
+/>;
 ```
 
 - 每个标签使用稳定且包含库身份的文档 ID。保留已打开实例，隐藏非活动标签。切换 ID 会创建独立会话。只有确认替换草稿后才能传入与当前内容不同的外部版本，这会清空本地撤销记录。

@@ -12,7 +12,9 @@
   height: 100%;
   color: var(--editor-text, #1b2827);
   background: var(--editor-surface, white);
-  font: 15px/1.85 system-ui, sans-serif;
+  font:
+    15px/1.85 system-ui,
+    sans-serif;
 }
 .ld-tools {
   display: flex;
@@ -22,39 +24,86 @@
   padding: 6px 12px;
   border-bottom: 1px solid var(--ld-stroke);
 }
-.ld-tools button, .ld-handle {
+.ld-tools button,
+.ld-handle {
   padding: 3px 7px;
   border: 0;
   border-radius: 5px;
   background: transparent;
-  font: 500 12px/1.6 system-ui, sans-serif;
+  font:
+    500 12px/1.6 system-ui,
+    sans-serif;
   color: var(--ld-muted);
   white-space: nowrap;
 }
-.ld-tools input { flex: 1; min-width: 0; padding: 4px; }
-.ld-tools button:enabled, .ld-rich [data-ld-link] { cursor: pointer; }
-.ld-tools button:disabled { opacity: .5; }
-.ld-tools button:enabled:hover, .ld-handle:hover, .ld-dragging .ld-handle {
+.ld-tools input {
+  flex: 1;
+  min-width: 0;
+  padding: 4px;
+}
+.ld-tools button:enabled,
+.ld-rich [data-ld-link] {
+  cursor: pointer;
+}
+.ld-tools button:disabled {
+  opacity: 0.5;
+}
+.ld-tools button:enabled:hover,
+.ld-handle:hover,
+.ld-dragging .ld-handle {
   color: var(--ld-accent);
   background: var(--ld-tint);
 }
-.ld-tools button:focus-visible, .ld-rich [data-ld-link]:focus-visible {
+.ld-tools button:focus-visible,
+.ld-rich [data-ld-link]:focus-visible {
   outline: 2px solid var(--ld-accent);
 }
-.ld-modes { display: flex; padding: 2px; border-radius: 7px; margin-inline-start: auto; background: var(--ld-tint); }
-.ld-modes button[aria-pressed=true] {
+.ld-modes {
+  display: flex;
+  padding: 2px;
+  border-radius: 7px;
+  margin-inline-start: auto;
+  background: var(--ld-tint);
+}
+.ld-modes button[aria-pressed='true'] {
   background: var(--editor-surface, white);
   color: inherit;
   box-shadow: 0 1px 3px #153b3620;
 }
-.ld-readonly { font-size: 13px; color: var(--ld-muted); }
-.ld-notice { padding: 6px 16px; background: var(--ld-code); font-size: 13px; }
-.ld-viewport { min-height: 0; flex: 1; }
-.ld-surface, .ld-source .cm-editor { height: 100%; }
-.ld-source .cm-content { padding-block: 18px; }
-.ld-source .cm-gutters { background: var(--ld-code); color: var(--ld-muted); border-color: var(--ld-stroke); }
-.ld-source .cm-scroller { font: 14px/1.8 ui-monospace, monospace; }
-.ld-source .cm-editor.cm-focused, .ld-rich .ProseMirror:focus { outline: none; }
+.ld-readonly {
+  font-size: 13px;
+  color: var(--ld-muted);
+}
+.ld-notice {
+  padding: 6px 16px;
+  background: var(--ld-code);
+  font-size: 13px;
+}
+.ld-viewport {
+  min-height: 0;
+  flex: 1;
+}
+.ld-surface,
+.ld-source .cm-editor {
+  height: 100%;
+}
+.ld-source .cm-content {
+  padding-block: 18px;
+}
+.ld-source .cm-gutters {
+  background: var(--ld-code);
+  color: var(--ld-muted);
+  border-color: var(--ld-stroke);
+}
+.ld-source .cm-scroller {
+  font:
+    14px/1.8 ui-monospace,
+    monospace;
+}
+.ld-source .cm-editor.cm-focused,
+.ld-rich .ProseMirror:focus {
+  outline: none;
+}
 .ld-rich {
   position: relative;
   overflow: auto;
@@ -62,24 +111,59 @@
   overflow-wrap: anywhere;
   scroll-padding: 30px;
 }
-.ld-rich .milkdown { min-height: 100%; }
+.ld-rich .milkdown {
+  min-height: 100%;
+}
 .ld-rich .ProseMirror {
   padding: 30px clamp(32px, 5.2%, 72px) 64px;
   box-sizing: border-box;
   min-height: 100%;
   caret-color: var(--ld-accent);
 }
-.ld-rich :is(p, ul, ol, pre, table, blockquote) { margin: 0 0 1em; }
-.ld-rich :is(h1, h2, h3, h4, h5, h6) { line-height: 1.5; margin: 1.6em 0 .4em; font-weight: 650; }
-.ld-rich .ProseMirror > :first-child { margin-top: 0; }
-.ld-rich h1 { font: bold 1.9em/1.45 "Songti SC", "STSong", "SimSun", serif; }
-.ld-rich h2 { font-size: 1.23em; }
-.ld-rich h3 { font-size: 1.08em; }
-.ld-rich blockquote { padding-inline-start: 1em; border-inline-start: 3px solid var(--ld-stroke); }
-.ld-rich :is(ul, ol) { padding-inline-start: 1.3em; }
-.ld-rich :is(li, td, th) p { margin: 0; }
-.ld-rich :is(pre, code) { font: .93em/1.7 ui-monospace, monospace; background: var(--ld-code); }
-.ld-rich code { padding: 2px 4px; border-radius: 4px; }
+.ld-rich :is(p, ul, ol, pre, table, blockquote) {
+  margin: 0 0 1em;
+}
+.ld-rich :is(h1, h2, h3, h4, h5, h6) {
+  line-height: 1.5;
+  margin: 1.6em 0 0.4em;
+  font-weight: 650;
+}
+.ld-rich .ProseMirror > :first-child {
+  margin-top: 0;
+}
+.ld-rich h1 {
+  font:
+    bold 1.9em/1.45 'Songti SC',
+    'STSong',
+    'SimSun',
+    serif;
+}
+.ld-rich h2 {
+  font-size: 1.23em;
+}
+.ld-rich h3 {
+  font-size: 1.08em;
+}
+.ld-rich blockquote {
+  padding-inline-start: 1em;
+  border-inline-start: 3px solid var(--ld-stroke);
+}
+.ld-rich :is(ul, ol) {
+  padding-inline-start: 1.3em;
+}
+.ld-rich :is(li, td, th) p {
+  margin: 0;
+}
+.ld-rich :is(pre, code) {
+  font:
+    0.93em/1.7 ui-monospace,
+    monospace;
+  background: var(--ld-code);
+}
+.ld-rich code {
+  padding: 2px 4px;
+  border-radius: 4px;
+}
 .ld-rich pre {
   padding: 12px 16px;
   color: var(--ld-muted);
@@ -87,7 +171,11 @@
   border-radius: 6px;
   white-space: pre-wrap;
 }
-.ld-rich pre code { font: inherit; background: none; padding: 0; }
+.ld-rich pre code {
+  font: inherit;
+  background: none;
+  padding: 0;
+}
 .ld-rich table {
   border: 1px solid var(--ld-stroke);
   border-spacing: 0;
@@ -95,15 +183,55 @@
   overflow: hidden;
   table-layout: fixed;
   width: 100%;
-  font-size: .93em;
+  font-size: 0.93em;
 }
-.ld-rich :is(td, th) { padding: 5px 12px; vertical-align: top; text-align: left; }
-.ld-rich th { background: var(--ld-tint); color: var(--ld-muted); font-weight: 500; }
-.ld-rich td { border-top: 1px solid var(--ld-stroke); }
-.ld-rich .selectedCell { background: color-mix(in srgb, var(--ld-accent) 12%, transparent); }
-.ld-rich [data-ld-link] { color: var(--ld-accent); text-decoration: underline; text-underline-offset: 3px; }
-.ld-rich [data-type=html], .ld-image { font-size: .88em; color: var(--ld-muted); }
-.ld-image img { max-width: 100%; height: auto; vertical-align: middle; }
-.ld-handle { position: absolute; cursor: grab; touch-action: none; font-size: 18px; padding: 0 5px; }
-.ld-dragging, .ld-dragging .ld-handle { user-select: none; cursor: grabbing; }
-.ld-drop-line { position: absolute; inset-inline: 24px; height: 2px; background: var(--ld-accent); pointer-events: none; }
+.ld-rich :is(td, th) {
+  padding: 5px 12px;
+  vertical-align: top;
+  text-align: left;
+}
+.ld-rich th {
+  background: var(--ld-tint);
+  color: var(--ld-muted);
+  font-weight: 500;
+}
+.ld-rich td {
+  border-top: 1px solid var(--ld-stroke);
+}
+.ld-rich .selectedCell {
+  background: color-mix(in srgb, var(--ld-accent) 12%, transparent);
+}
+.ld-rich [data-ld-link] {
+  color: var(--ld-accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ld-rich [data-type='html'],
+.ld-image {
+  font-size: 0.88em;
+  color: var(--ld-muted);
+}
+.ld-image img {
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+}
+.ld-handle {
+  position: absolute;
+  cursor: grab;
+  touch-action: none;
+  font-size: 18px;
+  padding: 0 5px;
+}
+.ld-dragging,
+.ld-dragging .ld-handle {
+  user-select: none;
+  cursor: grabbing;
+}
+.ld-drop-line {
+  position: absolute;
+  inset-inline: 24px;
+  height: 2px;
+  background: var(--ld-accent);
+  pointer-events: none;
+}

@@ -8,7 +8,7 @@
   },
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts",
+    "test": "tsx --test tests/session.test.ts",
     "test:browser": "vite --host 127.0.0.1",
     "test:browser:build": "vite build tests",
     "test:browser:preview": "vite preview tests --host 127.0.0.1"

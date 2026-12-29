@@ -1,2 +1,2 @@
-export { MarkdownEditor } from './MarkdownEditor'
-export type { MarkdownEditorProps } from './types'
+export { MarkdownEditor } from './MarkdownEditor';
+export type { MarkdownEditorProps } from './types';

@@ -290,9 +290,23 @@ function journey(
         (location.protocol === 'http:' && location.host === 'tauri.localhost'),
       'Unexpected app origin',
     );
-    await until('offline settings', () =>
-      find('[aria-label="知识库对话"]')?.textContent?.includes('尚未配置模型接口'),
-    );
+    await until('offline settings', () => {
+      const home = find('[aria-label="知识库对话"]');
+      if (!home) return false;
+      const reason = find(chat, home)?.getAttribute('aria-describedby');
+      const message = reason && document.getElementById(reason);
+      const send = find<HTMLButtonElement>('button[aria-label="发送"]', home);
+      return (
+        !!message &&
+        visible(message) &&
+        home.contains(message) &&
+        message.closest('[role="status"]') &&
+        message.textContent?.includes('尚未配置模型') &&
+        message.textContent.includes('暂不能发送或整理') &&
+        send?.disabled &&
+        send.getAttribute('aria-describedby') === reason
+      );
+    });
     const field = await until('first screen', () => find<HTMLTextAreaElement>(chat));
     if (phase === 'write') {
       input(field, sample.thought);
@@ -303,6 +317,14 @@ function journey(
         find<HTMLButtonElement>('button[aria-label="发送"]')?.disabled,
         'Sending should be disabled',
       );
+      await click('存为笔记');
+      const preview = await until('local note preview', () =>
+        find('[role="dialog"][aria-label="存为本地笔记"]'),
+      );
+      check(preview.textContent?.includes(sample.thought), 'Missing local draft preview');
+      check(button('确认新建', preview), 'Local creation should be available');
+      await click('取消', preview);
+      await until('cancel local note', () => visible(field) && field.value === sample.thought);
       pass('home');
       const pane = await open(sample.first, '松针', sample.morning);
       pass('search');

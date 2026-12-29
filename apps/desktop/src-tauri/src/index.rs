@@ -63,6 +63,7 @@ struct State {
     running: bool,
     rebuilding: bool,
     incomplete: HashSet<String>,
+    unreadable: HashMap<String, HashSet<String>>,
     rebuild_error: Option<String>,
 }
 
@@ -117,7 +118,7 @@ impl Index {
         } else if let Some(message) = &s.rebuild_error {
             Some(message.clone())
         } else {
-            (!s.incomplete.is_empty()).then(|| INCOMPLETE.into())
+            (!s.incomplete.is_empty() || !s.unreadable.is_empty()).then(|| INCOMPLETE.into())
         };
         IndexStatus {
             pending: s.running || s.rebuilding,
@@ -159,6 +160,7 @@ impl Index {
             return;
         }
         s.incomplete.remove(vault);
+        s.unreadable.remove(vault);
         s.queue.remove(vault);
         if !changed.is_empty() {
             s.queue.insert(vault.into(), changed);
@@ -166,18 +168,53 @@ impl Index {
         self.schedule(&mut s);
     }
 
-    // Remove old blocks and links before acknowledging a successful save.
-    // On failure, leave the vault result untouched and expose the repair action.
+    // Remove old blocks and links before returning the original vault result.
     pub fn changed(self: &Arc<Self>, vault: &str, ids: &[String]) {
         let mut s = self.lock();
         s.epoch += 1;
         if s.database(|db| db.apply(vault, ids, &[])).is_err() {
             return;
         }
+        self.enqueue(&mut s, vault, ids.iter().cloned());
+    }
+
+    pub fn conflicted(self: &Arc<Self>, vault: &str, id: &str) {
+        let mut s = self.lock();
+        s.epoch += 1;
+        let Ok(removed) = s.database(|db| db.remove(vault, id)) else {
+            return;
+        };
+        if removed || s.queue.get(vault).is_some_and(|q| q.contains_key(id)) {
+            // Supersede any in-flight read. Only the worker reads the new body.
+            self.enqueue(&mut s, vault, [id.to_owned()]);
+        } else {
+            // A replay can refer to a retired ID. Check the live binding before
+            // scheduling a note that has neither an index entry nor a pending read.
+            drop(s);
+            match self.vault.read_note(vault, id) {
+                Ok(note) => self.observed(&note.info),
+                Err(issue) if issue.code == "notFound" => {}
+                Err(_) => {
+                    self.lock()
+                        .unreadable
+                        .entry(vault.into())
+                        .or_default()
+                        .insert(id.into());
+                }
+            }
+        }
+    }
+
+    fn enqueue(
+        self: &Arc<Self>,
+        s: &mut State,
+        vault: &str,
+        ids: impl IntoIterator<Item = String>,
+    ) {
         let epoch = s.epoch;
         let pending = s.queue.entry(vault.into()).or_default();
-        pending.extend(ids.iter().cloned().map(|id| (id, epoch)));
-        self.schedule(&mut s);
+        pending.extend(ids.into_iter().map(|id| (id, epoch)));
+        self.schedule(s);
     }
 
     pub fn observed(self: &Arc<Self>, note: &NoteInfo) {
@@ -231,25 +268,33 @@ impl Index {
             }
 
             let mut s = self.lock();
-            let Some(pending) = s.queue.get_mut(&vault) else {
+            let State {
+                queue, unreadable, ..
+            } = &mut *s;
+            let Some(pending) = queue.get_mut(&vault) else {
                 continue;
             };
+            let failed = unreadable.entry(vault.clone()).or_default();
             let mut docs = Vec::with_capacity(read.len());
-            let mut failed = false;
             for (id, epoch, doc) in read {
                 if pending.get(&id) == Some(&epoch) {
                     pending.remove(&id);
                     match doc {
-                        Ok(doc) => docs.push(doc),
-                        Err(_) => failed = true,
+                        Ok(doc) => {
+                            failed.remove(&id);
+                            docs.push(doc);
+                        }
+                        Err(_) => {
+                            failed.insert(id);
+                        }
                     }
                 }
             }
             if pending.is_empty() {
-                s.queue.remove(&vault);
+                queue.remove(&vault);
             }
-            if failed {
-                s.incomplete.insert(vault.clone());
+            if failed.is_empty() {
+                unreadable.remove(&vault);
             }
             let _ = s.database(|db| db.apply(&vault, &[], &docs));
             self.wake.notify_all();
@@ -307,9 +352,22 @@ impl Index {
         {
             return Err(error("invalidScope", "请选择有效的知识库和笔记范围"));
         }
-        let hits = self
-            .ready(&query.vault_ids, stop)?
-            .database(|db| db.search_cancellable(query, stop))?;
+        let hits = {
+            let mut s = self.ready(&query.vault_ids, stop)?;
+            let hits = s.database(|db| db.search_cancellable(query, stop))?;
+            // An incomplete scope cannot prove absence. Other hits can still
+            // be checked against their own disk revisions below.
+            if hits.is_empty()
+                && query.vault_ids.iter().any(|vault| {
+                    s.unreadable
+                        .get(vault)
+                        .is_some_and(|ids| query.doc_id.as_ref().is_none_or(|id| ids.contains(id)))
+                })
+            {
+                return Err(stale());
+            }
+            hits
+        };
         for hit in &hits {
             check_cancelled(stop)?;
             if !query.vault_ids.contains(&hit.vault_id)
@@ -395,6 +453,7 @@ impl Index {
             s.db = Some(SearchIndex::open(&self.path).map_err(|_| unavailable())?);
             s.queue.clear();
             s.incomplete.clear();
+            s.unreadable.clear();
             Ok(())
         });
         s.rebuilding = false;

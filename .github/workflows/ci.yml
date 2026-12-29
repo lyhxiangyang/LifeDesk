@@ -25,6 +25,14 @@ jobs:
         run: pnpm check --outputStyle=stream
       - name: Run frontend, packaging and Rust tests
         run: pnpm test --outputStyle=stream
+      - name: Run editor regressions in WKWebView or WebView2
+        shell: bash
+        timeout-minutes: 5
+        run: |
+          node --test scripts/editor-webview.test.mjs
+          pnpm --dir packages/editor test:browser:build
+          # The workspace tests above already built the debug example.
+          node scripts/editor-webview.mjs --frames
       - name: Build the native client
         run: pnpm build --outputStyle=stream
       - name: Check that the client process stays running

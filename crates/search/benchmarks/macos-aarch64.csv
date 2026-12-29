@@ -1,0 +1,132 @@
+group,query,elapsed_us,hits
+build,10000,1321165,
+short,订单,58794,6
+mixed,订单 api00,1583,6
+short,退款,36415,6
+mixed,退款 api01,1375,6
+short,库存,26877,6
+mixed,库存 api02,1501,6
+short,发货,24086,6
+mixed,发货 api03,1204,6
+short,拒收,21314,6
+mixed,拒收 api04,1122,6
+short,入库,1755,6
+mixed,入库 api05,668,6
+short,退货,1557,6
+mixed,退货 api06,664,6
+short,账单,1617,6
+mixed,账单 api07,663,6
+short,采购,1596,6
+mixed,采购 api08,741,6
+short,配送,1678,6
+mixed,配送 api09,740,6
+short,发票,1797,6
+mixed,发票 api10,801,6
+short,仓储,1591,6
+mixed,仓储 api11,688,6
+short,客服,1682,6
+mixed,客服 api12,735,6
+short,拆包,1636,6
+mixed,拆包 api13,730,6
+short,运费,1659,6
+mixed,运费 api14,722,6
+short,换货,1767,6
+mixed,换货 api15,703,6
+short,物流,1582,6
+mixed,物流 api16,749,6
+short,核销,1666,6
+mixed,核销 api17,661,6
+short,签收,1502,6
+mixed,签收 api18,628,6
+short,定价,1555,6
+mixed,定价 api19,681,6
+short,包装,1664,6
+mixed,包装 api20,634,6
+short,称重,1494,6
+mixed,称重 api21,617,6
+short,清单,1543,6
+mixed,清单 api22,689,6
+short,上架,1535,6
+mixed,上架 api23,654,6
+short,补货,1571,6
+mixed,补货 api24,628,6
+short,质检,1709,6
+mixed,质检 api25,634,6
+short,批次,21940,6
+mixed,批次 api26,1029,6
+short,交接,21425,6
+mixed,交接 api27,1138,6
+short,预约,1648,6
+mixed,预约 api28,679,6
+short,调拨,1621,6
+mixed,调拨 api29,687,6
+short,陈列,1787,6
+mixed,陈列 api30,682,6
+short,结算,1607,6
+mixed,结算 api31,667,6
+short,核算,1604,6
+mixed,核算 api32,657,6
+short,出库,1543,6
+mixed,出库 api33,651,6
+short,回访,1672,6
+mixed,回访 api34,660,6
+short,拣货,1762,6
+mixed,拣货 api35,633,6
+short,审批,1488,6
+mixed,审批 api36,641,6
+short,对账,1647,6
+mixed,对账 api37,680,6
+short,理赔,1556,6
+mixed,理赔 api38,626,6
+short,标签,1564,6
+mixed,标签 api39,666,6
+short,审核,16801,6
+mixed,审核 api40,1064,6
+short,扫码,1559,6
+mixed,扫码 api41,635,6
+short,盘点,1566,6
+mixed,盘点 api42,684,6
+short,编码,1589,6
+mixed,编码 api43,733,6
+short,预算,1628,6
+mixed,预算 api44,699,6
+short,预售,1810,6
+mixed,预售 api45,689,6
+short,条码,1728,6
+mixed,条码 api46,688,6
+short,分拣,1594,6
+mixed,分拣 api47,647,6
+short,统计,1533,6
+mixed,统计 api48,653,6
+short,追踪,1550,6
+mixed,追踪 api49,653,6
+single,单,193,6
+single,款,220,6
+single,核,74,6
+single,簿,45468,0
+single,琥,44620,0
+single,签,178,6
+single,存,178,6
+single,锌,43800,0
+single,运,293,6
+single,墩,46885,0
+update,修订 Z0000,3891,1
+update,修订 Z0001,1930,1
+update,修订 Z0002,2049,1
+update,修订 Z0003,1844,1
+update,修订 Z0004,1680,1
+update,修订 Z0005,18165,1
+update,修订 Z0006,1837,1
+update,修订 Z0007,2272,1
+update,修订 Z0008,1694,1
+update,修订 Z0009,1925,1
+update,修订 Z0010,2035,1
+update,修订 Z0011,1868,1
+update,修订 Z0012,1865,1
+update,修订 Z0013,2093,1
+update,修订 Z0014,1730,1
+update,修订 Z0015,6599,1
+update,修订 Z0016,4766,1
+update,修订 Z0017,1727,1
+update,修订 Z0018,1677,1
+update,修订 Z0019,1648,1

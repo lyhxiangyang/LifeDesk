@@ -161,7 +161,7 @@ fn resolve(source: &str, target: &str) -> Resolution<String> {
 
 /// Resolve the path component only. Encoded separators and encoded dot segments
 /// can change path structure between consumers, so keep them out of edits.
-pub(crate) fn markdown_path(source: &str, target: &str) -> Resolution<String> {
+pub fn markdown_path(source: &str, target: &str) -> Resolution<String> {
     let path = target.split(['#', '?']).next().unwrap_or_default();
     if path.is_empty() {
         return Err(IssueKind::Unsupported);

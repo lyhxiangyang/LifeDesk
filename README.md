@@ -54,7 +54,24 @@ pnpm dev
 | `node scripts/smoke-client.mjs`                            | 构建后在临时环境检查进程能否持续运行五秒                    |
 | `pnpm package`                                             | 在当前平台构建 macOS 应用和 DMG，或 Windows NSIS 安装程序   |
 
-进程启动检查不能验证窗口操作、中文输入法或系统对话框。安装包用于试用验证。产物路径和校验步骤见[构建指南](docs/build.md)。
+### 原生窗口走查
+
+在 macOS 或 Windows 上运行过 `pnpm test` 后，可以从仓库根目录执行以下检查。调试示例需要当前平台的 Cargo 缓存，使用临时目录中的虚构知识库和独立的浏览器配置。
+
+```sh
+node --test scripts/native-webview.test.mjs scripts/native-journey.test.mjs scripts/verify-install.test.mjs
+node scripts/native-webview.mjs
+node scripts/native-journey.mjs
+pnpm build
+node scripts/native-webview.mjs --check-release
+node scripts/native-journey.mjs --check-release
+```
+
+- `native-webview` 验证桌面接口在写入和重启后的检索、图片、草稿、批量写入与恢复。脚本会比对实际文件。
+- `native-journey` 从正式首页操作搜索、正文和源码编辑、标签对照、项目与计划，检查关窗拦截、重启后恢复草稿和最终磁盘内容。默认使用隐藏窗口，标签切换计时到布局可读。仅 GitHub 托管的桌面运行器使用 `--frames` 检查下一次动画帧。
+- 两项 `--check-release` 在构建后检查可执行文件和前端资源中的测试标记。安装检查的本机测试使用模拟样本，实际安装包检查由打包工作流在临时运行器上执行。
+
+界面走查使用页面事件，不会调用真实模型。物理按键、中文输入法、系统文件选择器和凭据授权仍需另行验证。安装包用于试用验证。产物路径和校验步骤见[构建指南](docs/build.md)。
 
 ## 大版本标签与自动打包
 

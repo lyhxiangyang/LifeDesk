@@ -61,6 +61,15 @@ pnpm 工作区包含 `apps/*` 和 `packages/*`。Nx 目标定义在 `apps/deskto
 - 两种方式都会检查根目录和桌面目录的 `package.json`、桌面 `tauri.conf.json` 与原生 `Cargo.toml` 版本一致。自动运行还要求版本与标签完全匹配。
 - 缺少预期文件、文件为空、DMG 校验或应用还原检查失败时，当前平台任务失败。每份产物附带记录版本、提交和平台的 `build.json`，以及列出所有交付文件摘要的 `SHA256SUMS`。
 
+### 上传前的安装检查
+
+打包任务在 GitHub 托管的临时运行器上核对提交、平台和产物摘要，再在 `RUNNER_TEMP` 的新目录中检查安装。日志记录系统、文件字节数和窗口探测结果。检查失败会阻止该平台上传。本机只运行模拟测试 `node --test scripts/verify-install.test.mjs`。
+
+- Windows 先检查已有安装、注册项和 [WebView2 版本](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)。缺少运行时就停止。[Tauri 默认的 NSIS 外壳](https://v2.tauri.app/reference/config/#installertarget)为 x86 Unicode。脚本按当前用户静默安装到中文路径，不请求提权。核对 x64 主程序与构建文件一致，检查其主窗口响应。退出后仅卸载本次安装，再逐字节检查安装目录外预置的虚构笔记。
+- macOS 只读挂载 DMG，复制应用到临时目录，核对签名、arm64 和 ZIP 还原后的文件内容。启动副本，按 PID 检查屏幕上的窗口尺寸，随后结束进程并卸载镜像。
+
+检查不覆盖界面内容、输入法、真实笔记读写、升级回退或公证。Windows 使用运行器现有权限，标准用户环境仍需单独验证。
+
 ## 下载后校验
 
 解开 Actions 下载的外层压缩包，在包含 `SHA256SUMS` 的目录内操作。先确认 `build.json` 的提交与预期构建一致。

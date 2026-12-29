@@ -26,10 +26,19 @@ jobs:
       - uses: ./.github/actions/setup-desktop
       - name: Check the event, tag and manifest versions
         run: node scripts/package-version.mjs
+      - name: Test the install verifier with mocks
+        run: node --test scripts/verify-install.test.mjs
       - name: Build the native installer
         run: pnpm package --outputStyle=stream
       - name: Verify bundles and collect checksums
         run: node scripts/stage-artifacts.mjs
+      - name: Verify the packaged installation and native window
+        timeout-minutes: 8
+        env:
+          LIFEDESK_INSTALL_RUNNER: ${{ runner.environment }}
+          LIFEDESK_INSTALL_IMAGE: ${{ matrix.os }}
+          LIFEDESK_INSTALL_TEMP: ${{ runner.temp }}
+        run: node scripts/verify-install.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LifeDesk-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}

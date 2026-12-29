@@ -46,6 +46,32 @@ test('previewing or leaving never writes, only selected Markdown changes and ret
     return confirm.mock.calls.map(([req]) => req.selected);
   }
 });
+test('counts actionable conclusions, regardless of how many target notes are pending', async () => {
+  const { api, store } = setup();
+  const targets = [
+    { vaultId: 'shop', noteId: null, path: '方案甲.md' },
+    { vaultId: 'shop', noteId: null, path: '方案乙.md' },
+  ];
+  const initial = memory([
+    { ...item(), targets, manualTargets: true },
+    { ...item(stock, 'stock'), targets, manualTargets: true },
+    { ...item('未采纳建议。', 'suggestion'), kind: 'suggestion', enabled: false },
+    { ...item('已停用结论。', 'hidden'), enabled: false },
+  ]);
+  store.set('thread', initial);
+  expect((await memorySummary(api, 'thread')).pending).toBe(2);
+  const files = (await loadReview(api, initial)).files.map((f) => plan(f, {}));
+  expect(files).toHaveLength(2);
+  const result = await writeSelected(api, initial, files, [files[0].id]);
+  expect((await memorySummary(api, 'thread')).pending).toBe(2);
+  const remaining = (await loadReview(api, result.memory)).files.map((f) => plan(f, {}));
+  expect(remaining).toHaveLength(1);
+  expect(remaining[0].edits).toHaveLength(2);
+  await writeSelected(api, result.memory, remaining, [remaining[0].id]);
+  expect((await memorySummary(api, 'thread')).pending).toBe(0);
+  store.set('thread', { ...initial, enabled: false });
+  expect((await memorySummary(api, 'thread')).pending).toBe(0);
+});
 test('one conclusion can stay pending on a second target across an update', async () => {
   const { api, store } = setup();
   const old = {

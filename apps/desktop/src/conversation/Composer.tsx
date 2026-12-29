@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
+import { serviceLabel } from '../assistant/labels';
 import { MemoryReferences } from '../organize/MemoryReferences';
 import { outdated, serviceFor } from './context';
 import { scopeLabel, submits } from './presentation';
@@ -8,6 +9,10 @@ import s from './chat.module.css';
 
 function position(el: HTMLTextAreaElement) {
   return { start: el.selectionStart, end: el.selectionEnd, direction: el.selectionDirection };
+}
+function resizeInput(el: HTMLTextAreaElement) {
+  el.style.height = 'auto';
+  el.style.height = el.scrollHeight + 'px';
 }
 
 export function Composer({ view, centered }: { view: View; centered: boolean }) {
@@ -19,13 +24,26 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
     home,
   } = view;
   const id = current.scope.conversationId;
+  const explanation = useId();
   const area = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const previous = useRef(current.draft);
   const busy = running(current);
   const stale = outdated(current, host);
   const service = serviceFor(settings, current, host);
+  const services = settings?.services ?? [];
+  const destination = service && serviceLabel(service, services);
+  const details = service && serviceLabel(service, services, true);
+  const namesake = service && destination !== service.name;
   const single = 'note' in host;
+  const local = !single && !service && !!host.vaults.length && (!!settings || settingsFailed);
+  const canRecord = home && !!settings?.services.length;
+  const unavailable = !service && !!settings;
+  const reason = current.scope.vaultId
+    ? '本库未启用模型'
+    : settings?.services.length
+      ? '未选择默认模型'
+      : '尚未配置模型';
   const canSend = !!service && !!current.draft.trim() && !stale && !preparing && !busy;
   const mode = home ? 'record' : 'organize';
   const canOrganize = home
@@ -37,7 +55,18 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
     const save = () => session.selection(id, position(el));
     el.addEventListener('select', save);
     el.addEventListener('blur', save);
+    let width = el.clientWidth;
+    let frame = 0;
+    const watcher = new ResizeObserver(() => {
+      if (!el.clientWidth || width === el.clientWidth) return;
+      width = el.clientWidth;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => resizeInput(el));
+    });
+    watcher.observe(el);
     return () => {
+      cancelAnimationFrame(frame);
+      watcher.disconnect();
       el.removeEventListener('select', save);
       el.removeEventListener('blur', save);
     };
@@ -49,8 +78,7 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
       el.setSelectionRange(current.cursor.start, current.cursor.end, current.cursor.direction);
     }
     previous.current = current.draft;
-    el.style.height = 'auto';
-    el.style.height = el.scrollHeight + 'px';
+    resizeInput(el);
   }, [current.draft, host.active, centered]);
   function send() {
     if (!canSend || composing.current || area.current?.value !== current.draft) return;
@@ -69,18 +97,28 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
           <Button onClick={() => void session.refreshSettings()}>重试</Button>
         </div>
       ) : (
-        !service &&
-        settings && (
+        unavailable && (
           <div className={s.info} role="status">
-            <span>
-              {current.scope.vaultId ? '本库未启用可用的 AI 服务。' : '尚未配置模型接口。'}
-              本地笔记与查找可正常使用。
+            <span id={explanation}>
+              {reason}，
+              {canRecord
+                ? '暂不能发送。整理时可选择服务。'
+                : '暂不能发送或整理。输入保留为本机草稿。'}
             </span>
             <Button onClick={() => host.openSettings('services')}>前往设置</Button>
           </div>
         )
       )}
       <div className={centered ? s.centerBox : s.compose}>
+        {namesake && (
+          <Button
+            className={s.destination}
+            title={details ?? undefined}
+            onClick={() => host.openSettings('services')}
+          >
+            对话服务 · {destination}
+          </Button>
+        )}
         {!single && current.references.length > 0 && (
           <div className={s.references} inert={busy}>
             <MemoryReferences
@@ -96,15 +134,20 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
           className={s.input}
           value={current.draft}
           aria-label={home ? '对话输入' : '继续追问'}
+          aria-describedby={unavailable && !stale ? explanation : undefined}
           spellCheck={false}
           placeholder={
-            single
-              ? '询问这篇笔记…'
-              : centered
-                ? '输入新想法、粘贴内容，或向知识库提问…'
-                : home
-                  ? '提问，或记一条新知识…'
-                  : '继续追问，或直接记一条新知识…'
+            local && home
+              ? '写下想记录的内容…'
+              : unavailable && home
+                ? '先写一份草稿…'
+                : single
+                  ? '询问这篇笔记…'
+                  : centered
+                    ? '输入新想法、粘贴内容，或向知识库提问…'
+                    : home
+                      ? '提问，或记一条新知识…'
+                      : '继续追问，或直接记一条新知识…'
           }
           onCompositionStart={() => {
             composing.current = true;
@@ -152,19 +195,32 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
               </Button>
             </>
           )}
-          {compact && !single && service && (
+          {compact && !single && service && !namesake && (
             <Button
               className={s.model}
-              title={service.name + ' · ' + service.model}
+              title={details ?? undefined}
               onClick={() => host.openSettings('services')}
             >
-              <span className={s.ellipsis}>{service.name}</span>
+              <span className={s.ellipsis}>{destination}</span>
             </Button>
           )}
-          {!home && !compact && <small className={s.sendHint}>发送仅存对话</small>}
-          {canOrganize && !busy && (
+          {!home && !compact && service && <small className={s.sendHint}>发送仅存对话</small>}
+          {local && !busy && (
+            <Button
+              className={s.organize}
+              disabled={!current.draft.trim() || preparing}
+              title="把当前输入存为本地笔记"
+              onClick={() => {
+                if (!composing.current) view.show('local');
+              }}
+            >
+              {!compact && <Icon name="file" />}存为笔记
+            </Button>
+          )}
+          {canOrganize && !busy && (!local || canRecord) && (
             <Button
               disabled={stale || preparing || !settings?.services.length || (!home && !service)}
+              aria-describedby={unavailable && !canRecord && !stale ? explanation : undefined}
               className={s.organize}
               title={home ? '直接整理这条输入' : '仅整理已发送的对话，保留当前草稿'}
               onClick={() => {
@@ -187,8 +243,11 @@ export function Composer({ view, centered }: { view: View; centered: boolean }) 
           ) : (
             <Button
               aria-label="发送"
+              aria-describedby={unavailable && !stale ? explanation : undefined}
               className={s.send}
-              title="发送，Shift + Enter 换行"
+              title={
+                details ? '发送给 ' + details + '，Shift + Enter 换行' : '发送，Shift + Enter 换行'
+              }
               disabled={!canSend}
               onClick={send}
             >

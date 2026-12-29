@@ -1,9 +1,11 @@
 import { useState } from 'react';
 import { resolveService } from '../assistant';
+import { serviceLabel } from '../assistant/labels';
 import { deferred } from '../deferred';
 import { selectedIds, serviceFor } from './context';
 import { history } from './presentation';
 import { Sidebar, ThreadButton } from './Navigation';
+import { LocalNote } from './LocalNote';
 import { running } from './session';
 import { titleOf, type Thread } from './types';
 import { Button, Dialog, Icon, type Overlay, type View } from './ui';
@@ -23,11 +25,12 @@ function ScopePicker({ view }: { view: View }) {
   } = view;
   const [ids, setIds] = useState(() => selectedIds(current, host));
   const service = serviceFor(settings, current, host);
+  const services = settings?.services ?? [];
   return (
     <>
       <p className={s.description}>
         {service
-          ? '首答服务为 ' + service.name + ' · ' + service.account + ' · ' + service.model + '。'
+          ? '首答服务为 ' + serviceLabel(service, services, true) + '。'
           : '尚未启用首答服务。'}
         本机先检索，只有获准的片段会随问题发送。调整范围不会切换服务。
       </p>
@@ -39,7 +42,7 @@ function ScopePicker({ view }: { view: View }) {
         {host.vaults.map((v) => {
           const target = settings && resolveService(settings, v.id);
           return (
-            <label key={v.id} className={s.option}>
+            <label key={v.id} className={s.option + ' ' + s.vaultOption}>
               <input
                 type="checkbox"
                 checked={ids.includes(v.id)}
@@ -51,20 +54,24 @@ function ScopePicker({ view }: { view: View }) {
               <small>
                 {!target
                   ? '仅本机'
-                  : target.recipientId === service?.recipientId
-                    ? target.name
-                    : '仅本机 · 可向 ' + target.name + ' 追加'}
+                  : target.id === service?.id && target.recipientId === service.recipientId
+                    ? serviceLabel(target, services, true)
+                    : '仅本机 · 可向 ' + serviceLabel(target, services, true) + ' 追加'}
               </small>
             </label>
           );
         })}
-        {!host.vaults.length && <p className={s.description}>尚未打开知识库，可以直接提问。</p>}
+        {!host.vaults.length && (
+          <p className={s.description}>
+            {service ? '尚未打开知识库，可以直接提问。' : '尚未打开知识库。'}
+          </p>
+        )}
       </div>
       <div className={s.actions}>
         <Button
           onClick={() => {
             view.show(null);
-            host.openSettings('services');
+            host.openSettings('scope');
           }}
         >
           AI 读取范围
@@ -181,6 +188,7 @@ export function Popover({ view, overlay }: { view: View; overlay: NonNullable<Ov
   const close = () => {
     if (!deleting) show(null);
   };
+  if (overlay === 'local') return <LocalNote view={view} />;
   if (overlay === 'navigation')
     return (
       <Dialog active={host.active} label="导航" outer={s.scrim} className={s.drawer} close={close}>
@@ -227,8 +235,7 @@ export function Popover({ view, overlay }: { view: View; overlay: NonNullable<Ov
       ) : (
         <>
           <p className={s.description}>
-            仅向 {overlay.append.service.name}（{overlay.append.service.account} ·{' '}
-            {overlay.append.service.model}）
+            仅向 {serviceLabel(overlay.append.service, view.state.settings?.services ?? [], true)}
             发送以下原问题及该服务获准的命中片段。本次不附带历史、草稿或记忆。
           </p>
           <p className={s.excerpt}>{overlay.append.turn.question.text}</p>

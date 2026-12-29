@@ -1,6 +1,24 @@
 import { selectedIds } from './context';
+import type { DesktopApi } from '../bridge';
+import { book, ledger, pending, receiptNote } from '../organize/memory';
 import { hasContent } from './types';
 import type { View } from './ui';
+
+export async function conversationSummary(api: DesktopApi, id: string) {
+  const memory = await book(api, id);
+  if (!memory) return { exists: false, pending: 0, written: 0 };
+  const rows = await ledger(api, memory);
+  const written = new Set<string>();
+  for (const row of rows) {
+    const note = receiptNote(row);
+    if (note) written.add(JSON.stringify([note.vaultId, note.id]));
+  }
+  return {
+    exists: memory.items.length > 0,
+    pending: memory.enabled ? memory.items.filter((item) => pending(item, rows) > 0).length : 0,
+    written: written.size,
+  };
+}
 
 export function history(view: View) {
   const { current, others } = view.state;

@@ -20,6 +20,20 @@ interface Props extends Destinations {
   index?: number;
   onChoose: (targets: Target[]) => void;
 }
+// The index identifies the existing destination being changed. It must
+// never reach the additional destination picker, which only appends.
+export function TargetAdjustments({ index, ...shared }: Props & { index: number }) {
+  return (
+    <>
+      <TargetPicker {...shared} index={index} />
+      <details>
+        <summary>再写入一篇笔记</summary>
+        <TargetPicker {...shared} />
+      </details>
+    </>
+  );
+}
+
 export function TargetPicker({ item, index, vaults, catalogs, onChoose, openSettings }: Props) {
   const old = index === undefined ? undefined : item.targets[index];
   const [vaultId, setVault] = useState(old?.vaultId ?? vaults[0]?.id ?? '');
@@ -46,6 +60,7 @@ export function TargetPicker({ item, index, vaults, catalogs, onChoose, openSett
       <label>
         知识库
         <select
+          aria-label="知识库"
           value={vaultId}
           onChange={(e) => {
             setVault(e.target.value);
@@ -62,7 +77,7 @@ export function TargetPicker({ item, index, vaults, catalogs, onChoose, openSett
       </label>
       <label>
         写入目标
-        <select value={id} onChange={(e) => setId(e.target.value)}>
+        <select aria-label="写入目标" value={id} onChange={(e) => setId(e.target.value)}>
           <option value="">新建笔记</option>
           {notes.map((n) => (
             <option key={n.id} value={n.id}>
@@ -75,7 +90,11 @@ export function TargetPicker({ item, index, vaults, catalogs, onChoose, openSett
         <>
           <label>
             目录
-            <select value={directory} onChange={(e) => setDirectory(e.target.value)}>
+            <select
+              aria-label="目录"
+              value={directory}
+              onChange={(e) => setDirectory(e.target.value)}
+            >
               <option value="">根目录</option>
               {catalog?.directories.map((dir) => (
                 <option key={dir} value={dir}>
@@ -87,6 +106,7 @@ export function TargetPicker({ item, index, vaults, catalogs, onChoose, openSett
           <label>
             新笔记名称
             <input
+              aria-label="新笔记名称"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="输入名称，自动添加 .md"

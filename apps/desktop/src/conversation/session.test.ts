@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { submits } from './presentation';
+import { conversationSummary, submits } from './presentation';
+import { Composer } from './Composer';
+import { Feedback } from './Conversation';
+import { Header, Overview, Sidebar, Welcome } from './Navigation';
+import { LocalNote } from './LocalNote';
+import { Popover } from './Overlays';
 import { Transcript } from './Transcript';
 import type { View } from './ui';
 import type {
@@ -186,7 +191,265 @@ function ask(c: ChatSession, input = '怎么泡茶？') {
 const current = (c: ChatSession) => c.snapshot().current;
 const last = (c: ChatSession) => current(c).turns.at(-1)!;
 
+function screen(host: Host, session: ChatSession, compact = false): View {
+  const state = session.snapshot();
+  return {
+    host,
+    session,
+    state,
+    compact,
+    summary: { exists: false, pending: 0, written: 0 },
+    home: !('note' in host) && !state.current.turns.length,
+    sidebar: !compact,
+    toggleSidebar: vi.fn(),
+    show: vi.fn(),
+    start: vi.fn(),
+    choose: vi.fn(),
+    library: vi.fn(),
+  };
+}
+
+describe('service destinations', () => {
+  it('distinguishes namesakes before sending, in citations and at append confirmation without storing labels', async () => {
+    const f = fixture();
+    const first = { ...a, name: '样本' };
+    const second = { ...b, name: '样本' };
+    f.settings.services = [first, second];
+    const c = await f.boot();
+    edit(c, '怎么泡茶？');
+    const view = screen(f.host, c);
+    const header = renderToStaticMarkup(createElement(Header, { view }));
+    const input = renderToStaticMarkup(
+      createElement(Composer, { view: screen(f.host, c, true), centered: false }),
+    );
+    expect(header).toContain('样本 · example.invalid/a');
+    expect(input).toContain('对话服务 · 样本 · example.invalid/a');
+    const scope = renderToStaticMarkup(createElement(Popover, { view, overlay: 'scope' }));
+    expect(scope).toContain(first.endpoint);
+    expect(scope).toContain(second.endpoint);
+    expect(f.send).not.toHaveBeenCalled();
+    await c.send(c.id);
+    const reply = screen(f.host, c, true);
+    const transcript = renderToStaticMarkup(createElement(Transcript, { view: reply }));
+    expect(transcript).toContain('已提供给 样本 · example.invalid/a');
+    expect(transcript).toContain(
+      '请 样本 · 账户 sample · 模型 text · ' + second.endpoint + ' 追加回答',
+    );
+    const append = { turn: last(c), service: second };
+    const confirmation = renderToStaticMarkup(
+      createElement(Popover, { view: reply, overlay: { append } }),
+    );
+    expect(confirmation).toContain(second.endpoint);
+    expect(confirmation).not.toContain(first.endpoint);
+    expect(f.send).toHaveBeenCalledOnce();
+    await c.send(c.id, append);
+    await flushConversations(f.api);
+    expect(f.send.mock.calls.map(([req]) => req.serviceId)).toEqual(['a', 'b']);
+    expect(last(c).serviceName).toBe('样本');
+    expect(JSON.stringify([f.send.mock.calls, ...f.entries.values()])).not.toContain(
+      'example.invalid',
+    );
+  });
+
+  it('does not attach a replacement service to an older answer', async () => {
+    const f = fixture();
+    const c = await f.boot();
+    await ask(c);
+    f.settings.services = [
+      { ...a, name: '新服务', recipientId: 'new', endpoint: 'https://other.invalid/x' },
+    ];
+    f.settings.revision = 'next';
+    await c.refreshSettings();
+    const html = renderToStaticMarkup(createElement(Transcript, { view: screen(f.host, c) }));
+    expect(html).toContain('已提供给 ' + a.name);
+    expect(html).not.toMatch(/已提供给 新服务|other\.invalid/);
+  });
+});
+
+describe('home and local notes', () => {
+  it('shows one central vault action pair, one sidebar pair and one nearby service action', async () => {
+    const f = fixture();
+    f.settings.services = [];
+    const host = { ...f.host, vaults: [], catalogs: {} };
+    const c = await f.boot(host);
+    edit(c, '新草稿');
+    const view = screen(host, c);
+    const home =
+      [Sidebar, Header, Overview, Welcome]
+        .map((component) => renderToStaticMarkup(createElement(component, { view })))
+        .join('') + renderToStaticMarkup(createElement(Composer, { view, centered: false }));
+    expect(home.match(/新建知识库<\/button>/g)).toHaveLength(2);
+    expect(home.match(/打开知识库<\/button>/g)).toHaveLength(2);
+    expect(home.match(/前往设置/g)).toHaveLength(1);
+    expect(home).not.toMatch(/设置模型|最近笔记|存为笔记/);
+    expect(home).toContain('暂不能发送或整理');
+    expect(home).toContain('本机草稿');
+    expect(home).toMatch(/aria-label="发送"[^>]+aria-describedby="[^"]+"[^>]+disabled/);
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
+  it('prompts to resume only after a prior conversation, excluding unsent drafts', async () => {
+    const f = fixture();
+    const c = await f.boot();
+    const welcome = () =>
+      renderToStaticMarkup(createElement(Welcome, { view: screen(f.host, c, true) }));
+    expect(welcome()).not.toContain('上次');
+    edit(c, '盆栽');
+    c.start();
+    expect(welcome()).not.toContain('上次');
+    await ask(c);
+    c.start();
+    expect(welcome()).toContain('上次');
+    expect(welcome()).toContain('怎么泡茶');
+  });
+
+  it('keeps explicit direct organization available without a default service', async () => {
+    const f = fixture();
+    f.settings.defaultServiceId = null;
+    const c = await f.boot();
+    edit(c, '记在本机');
+    const view = screen(f.host, c, true);
+    const html = renderToStaticMarkup(createElement(Composer, { view, centered: false }));
+    expect(html).toContain('存为笔记');
+    expect(html).toContain('暂不能发送。整理时可选择服务');
+    expect(html).toMatch(/<button [^>]*title="直接整理这条输入"[^>]*>整理/);
+    expect(html).not.toMatch(/<button [^>]*disabled[^>]*title="直接整理这条输入"/);
+    expect(html).toMatch(/aria-label="发送"[^>]*disabled/);
+    expect(f.send).not.toHaveBeenCalled();
+  });
+
+  it('previews only the typed text, keeps references separate and saves with no AI or search call', async () => {
+    const f = fixture();
+    f.settings.services = [];
+    const c = await f.boot();
+    const draft = '# 花期\n\n  从周一开始。  ';
+    const ref = { memoryId: 'm', itemId: 'flower', version: '1', text: '未选原文' };
+    c.references(c.id, [ref]);
+    edit(c, draft);
+    const view = screen(f.host, c, true);
+    const create = vi.fn(async (vaultId: string, path: string, content: string) => ({
+      info: { ...first, vaultId, path, id: 'bloom' },
+      content,
+    }));
+    f.api.createNote = create;
+    expect(renderToStaticMarkup(createElement(Composer, { view, centered: false }))).toContain(
+      '存为笔记',
+    );
+    const preview = renderToStaticMarkup(createElement(LocalNote, { view }));
+    expect(preview).toContain('value="花期"');
+    expect(preview).toContain(draft);
+    expect(preview).not.toContain(ref.text);
+    expect(create).not.toHaveBeenCalled();
+    expect(current(c).draft).toBe(draft);
+    expect(await c.saveLocal(c.id, draft, 'two', '花期')).toBe('');
+    expect(create).toHaveBeenCalledExactlyOnceWith('two', '花期.md', draft);
+    expect(f.host.updated).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ vaultId: 'two', id: 'bloom' }),
+    );
+    expect(current(c)).toMatchObject({ draft: '', references: [ref], turns: [] });
+    expect(f.search).not.toHaveBeenCalled();
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.saveNote).not.toHaveBeenCalled();
+  });
+
+  it('keeps the draft on a rejected destination, collision or failed creation and permits an explicit retry', async () => {
+    const f = fixture();
+    f.settings.services = [];
+    const c = await f.boot();
+    const draft = '春季茶园';
+    edit(c, draft);
+    const create = vi
+      .fn<DesktopApi['createNote']>()
+      .mockRejectedValueOnce({ code: 'readOnly', message: 'private' })
+      .mockRejectedValueOnce({ code: 'alreadyExists' })
+      .mockResolvedValueOnce({ info: { ...first, path: '春日.md' }, content: draft });
+    f.api.createNote = create;
+    expect(await c.saveLocal(c.id, '旧稿', 'one', '春日')).toContain('输入已变化');
+    expect(await c.saveLocal(c.id, draft, 'closed', '春日')).toContain('知识库');
+    expect(await c.saveLocal(c.id, draft, 'one', '../春日')).toContain('名称');
+    expect(await c.saveLocal(c.id, draft, 'one', '绿茶')).toContain('同名');
+    const single = await f.boot(f.single);
+    edit(single, draft);
+    expect(await single.saveLocal(single.id, draft, 'two', '春日')).toBeTruthy();
+    expect(create).not.toHaveBeenCalled();
+    const problem = await c.saveLocal(c.id, draft, 'one', '春日');
+    expect(problem).toContain('草稿已保留');
+    expect(problem).not.toContain('private');
+    expect(await c.saveLocal(c.id, draft, 'one', '春日')).toContain('同名');
+    expect(current(c).draft).toBe(draft);
+    expect(await c.saveLocal(c.id, draft, 'one', '春日')).toBe('');
+    expect(current(c).draft).toBe('');
+  });
+
+  it('prevents duplicate creation and never clears a different draft after a delayed save', async () => {
+    const f = fixture();
+    f.settings.services = [];
+    const c = await f.boot();
+    edit(c, '甲');
+    const gate = deferred<void>();
+    f.api.createNote = vi.fn(async () => {
+      await gate.promise;
+      return { info: { ...first, path: '甲.md' }, content: '甲' };
+    });
+    const firstSave = c.saveLocal(c.id, '甲', 'one', '甲');
+    expect(await c.saveLocal(c.id, '甲', 'one', '甲')).toBeTruthy();
+    c.start();
+    edit(c, '乙');
+    gate.resolve();
+    await firstSave;
+    expect(f.api.createNote).toHaveBeenCalledTimes(1);
+    expect(current(c).draft).toBe('乙');
+    expect(c.snapshot().notice).toBe('');
+  });
+});
+
 describe('routing and trusted provenance', () => {
+  it('maps overlapping hits to the exact receipt, never numbering a withheld or omitted excerpt', async () => {
+    const f = fixture();
+    const c = await f.boot();
+    const other = { ...first, id: 'other', path: '草木.md' };
+    const third = { ...first, id: 'third', path: '山野.md' };
+    f.host.catalogs.one.notes.push(other, third);
+    const wide = { ...hit(first), section: '绿茶' };
+    wide.snippetRange.end = 42;
+    const inner = { ...hit(first), section: '收获' };
+    inner.snippetRange.start = 12;
+    inner.snippetRange.end = 30;
+    f.search.mockResolvedValueOnce([wide, hit(second), hit(other), inner, hit(third)]);
+    f.send.mockImplementationOnce(async (r) => ({
+      ...result(r, '答案[2]、[3][99]。'),
+      notes: [r.notes[0], { ...r.notes[2], end: 21 }, r.notes[3]],
+    }));
+    await ask(c);
+    expect(last(c).used.map((n) => [n.path, n.section, n.end])).toEqual([
+      ['绿茶.md', '绿茶', 42],
+      ['绿茶.md', '收获', 21],
+      ['山野.md', '冲泡', 6],
+    ]);
+    expect(last(c).local.map((n) => n.path)).toEqual(['红茶.md', '草木.md']);
+    const html = renderToStaticMarkup(createElement(Transcript, { view: screen(f.host, c) }));
+    expect(html.match(/《绿茶》/g)).toHaveLength(1);
+    expect(html).not.toMatch(/《绿茶》 · 绿茶|\[99\]|《红茶》|《草木》/);
+    expect(html).toContain('查看引用 [2] one / 绿茶.md / 收获');
+    expect(html).toContain('查看引用 [3] one / 山野.md / 冲泡');
+    expect(html).toContain('另 2 篇');
+    expect(html).toContain('aria-expanded="false"');
+    expect(f.readNote).not.toHaveBeenCalled();
+    expect(last(c).answer.text).toContain('[99]');
+  });
+  it('rejects repeated or out-of-contract native ranges', async () => {
+    const f = fixture();
+    const c = await f.boot();
+    f.send.mockImplementationOnce(async (r) => ({ ...result(r), notes: [r.notes[0], r.notes[0]] }));
+    await ask(c);
+    expect(last(c).error).toBe('invalidResponse');
+    f.send.mockImplementationOnce(async (r) => ({
+      ...result(r),
+      notes: [{ ...r.notes[0], end: 5.1 }],
+    }));
+    await ask(c);
+    expect(last(c).error).toBe('invalidResponse');
+  });
   it('queries locally, sends ranges only and explicitly appends only the other service’s own results', async () => {
     const f = fixture(),
       c = await f.boot();
@@ -637,6 +900,85 @@ describe('single-note boundaries', () => {
   });
 });
 describe('organize handoff', () => {
+  it('keeps the review quiet and offers the relevant next action once it closes', async () => {
+    const f = fixture();
+    const c = await f.boot();
+    await ask(c);
+    const render = () => {
+      const view = screen(f.host, c);
+      return (
+        renderToStaticMarkup(createElement(Transcript, { view })) +
+        renderToStaticMarkup(createElement(Feedback, { view }))
+      );
+    };
+    expect(render()).toContain('仅保存在对话历史');
+    await c.openPanel(c.id, 'organize');
+    const panel = c.snapshot().panel!.action.id;
+    c.onNotice(panel, { conversationId: c.id, message: '已存入本机记忆，笔记尚未改动。' });
+    expect(render()).not.toMatch(/笔记尚未改动|仅保存在对话历史/);
+    c.closePanel(panel);
+    expect(render().match(/已存入本机记忆/g)).toHaveLength(1);
+    expect(render()).toContain('查看记忆');
+    await c.openPanel(c.id, 'organize');
+    const next = c.snapshot().panel!.action.id;
+    c.onNotice(next, { conversationId: c.id, message: '已写入绿茶。', updated: [first] });
+    c.closePanel(next);
+    expect(render()).toContain('已写入绿茶。');
+    expect(render()).toContain('打开笔记');
+    expect(render()).not.toMatch(/查看记忆|仅保存在对话历史/);
+    c.notify(c.id, '');
+    expect(render()).not.toContain('打开笔记');
+  });
+
+  it('counts pending conclusions once even when they span notes, and counts only verified writes', async () => {
+    const f = fixture();
+    const entry = {
+      id: 'a',
+      vaultId: 'one',
+      noteId: 'same',
+      baseVersion: 's1',
+      path: '绿茶.md',
+      sourceVersion: 'origin',
+      owners: [{ itemId: 'one', version: '1' }],
+    };
+    const other = { vaultId: 'two', noteId: 'same', path: '红茶.md' };
+    const attempt = { operationId: 'op', previewId: 'pre', version: '1', entries: [entry] };
+    const memory = {
+      schema: 1,
+      revision: 'r',
+      conversationId: 'tea',
+      enabled: true,
+      items: [
+        { id: 'one', version: '1', kind: 'fact', enabled: true, targets: [entry, other] },
+        { id: 'two', version: '1', kind: 'suggestion', enabled: true, targets: [other] },
+      ],
+      attempts: [attempt],
+    };
+    f.api.get = vi.fn().mockResolvedValue(memory);
+    f.api.batches = vi.fn().mockResolvedValue([]);
+    expect(await conversationSummary(f.api, 'tea')).toEqual({
+      exists: true,
+      pending: 1,
+      written: 0,
+    });
+    f.api.batches = vi.fn().mockResolvedValue([
+      {
+        ...attempt,
+        items: [{ ...entry, status: 'completed', beforeVersion: 's1', targetVersion: 's2' }],
+      },
+    ]);
+    expect(await conversationSummary(f.api, 'tea')).toEqual({
+      exists: true,
+      pending: 1,
+      written: 1,
+    });
+    memory.items[0].targets.pop();
+    expect(await conversationSummary(f.api, 'tea')).toEqual({
+      exists: true,
+      pending: 0,
+      written: 1,
+    });
+  });
   const memory = { memoryId: 'memory', itemId: 'item', version: 'one', text: '私有摘录' };
   it('exposes only explicit reference IDs, never the staged draft or the memory text', async () => {
     const f = fixture(),
@@ -729,20 +1071,7 @@ describe('composer and transcript', () => {
       result(r, '<img src="https://example.invalid/x"> [12] [link](https://example.invalid)'),
     );
     await ask(c, '有什么建议？');
-    const view: View = {
-      host: f.host,
-      session: c,
-      state: c.snapshot(),
-      summary: null,
-      compact: true,
-      home: false,
-      sidebar: false,
-      toggleSidebar: vi.fn(),
-      show: vi.fn(),
-      start: vi.fn(),
-      choose: vi.fn(),
-      library: vi.fn(),
-    };
+    const view = screen(f.host, c, true);
     const html = renderToStaticMarkup(createElement(Transcript, { view }));
     expect(html).toContain('&lt;img');
     expect(html).toContain('未查到获准的笔记依据');

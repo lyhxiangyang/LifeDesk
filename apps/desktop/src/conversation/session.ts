@@ -1,4 +1,6 @@
 import type { Settings } from '../assistant';
+import type { NoteInfo } from '../bridge';
+import { createPath } from '../workbench/paths';
 import type {
   OrganizeAction,
   OrganizeNotice,
@@ -19,6 +21,7 @@ import { interrupt, journalFor } from './persistence';
 import {
   createThread,
   cursorAt,
+  fileName,
   hasContent,
   inScope,
   newId,
@@ -45,6 +48,7 @@ type State = {
   loadFailed: boolean;
   invalid: boolean;
   notice: string;
+  followUp: 'memory' | NoteInfo | null;
   memoryRevision: number;
 };
 type Run = {
@@ -72,6 +76,7 @@ export class ChatSession {
   private panelCheck = 0;
   private nonce?: string;
   private initialScope = true;
+  private creating = false;
   readonly journal;
 
   constructor(private host: Host) {
@@ -90,6 +95,7 @@ export class ChatSession {
       loadFailed: false,
       invalid: false,
       notice: '',
+      followUp: null,
       memoryRevision: 0,
     };
   }
@@ -102,7 +108,7 @@ export class ChatSession {
   };
   snapshot = () => this.state;
   private patch(next: Partial<State>) {
-    this.state = { ...this.state, ...next };
+    this.state = { ...this.state, ...('notice' in next && { followUp: null }), ...next };
     this.listeners.forEach((fn) => fn());
   }
   private update(changes: Partial<Thread>, immediate = false, touch = true) {
@@ -281,6 +287,40 @@ export class ChatSession {
   notify(id: string, notice: string) {
     if (id === this.id) this.patch({ notice });
   }
+  async saveLocal(id: string, draft: string, vaultId: string, name: string) {
+    if (
+      !this.editable(id) ||
+      this.creating ||
+      this.run ||
+      'note' in this.host ||
+      !draft.trim() ||
+      draft !== this.state.current.draft
+    )
+      return '输入已变化，请返回核对。';
+    if (!this.host.vaults.some((v) => v.id === vaultId)) return '请选择已打开的知识库。';
+    const path = createPath('', name, false);
+    if (!path) return '请输入有效的笔记名称。';
+    const duplicate = '同名笔记已存在，请更换名称。';
+    if (this.host.catalogs[vaultId]?.notes.some((n) => n.path === path)) return duplicate;
+    this.creating = true;
+    try {
+      // Only the text in the confirmation is written, never references or chat history.
+      const { info, content } = await this.host.api.createNote(vaultId, path, draft);
+      if (info.vaultId !== vaultId || info.path !== path || content !== draft)
+        return '创建结果待核对，请先查看知识库。';
+      this.host.updated(info);
+      if (id === this.id && draft === this.state.current.draft) {
+        this.update({ draft: '', cursor: cursorAt(0) }, true);
+        this.patch({ notice: '已新建《' + fileName(info.path) + '》。', followUp: info });
+      }
+      return '';
+    } catch (error) {
+      if (errorCode(error) === 'alreadyExists') return duplicate;
+      return '未能确认保存结果。草稿已保留，请检查目录和写入权限。';
+    } finally {
+      this.creating = false;
+    }
+  }
   async remove(id: string, withMemory: boolean) {
     const { current, others, loading, deleting, panel } = this.state;
     if (
@@ -405,7 +445,16 @@ export class ChatSession {
       current.draft === notice.recordedInput
     )
       this.update({ draft: '', cursor: cursorAt(0) }, true);
-    this.patch({ notice: notice.message, memoryRevision: memoryRevision + 1 });
+    this.patch({
+      notice: notice.message,
+      followUp:
+        notice.updated?.length === 1
+          ? notice.updated[0]
+          : panel.action.mode === 'library'
+            ? null
+            : 'memory',
+      memoryRevision: memoryRevision + 1,
+    });
   }
 
   private valid(run: Run) {

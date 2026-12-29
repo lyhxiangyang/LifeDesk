@@ -341,6 +341,12 @@
   width: 85px;
   border: 1px solid var(--ld-chat-line);
 }
+.top > .newTop {
+  margin-left: auto;
+}
+.service + .newTop {
+  margin-left: 0;
+}
 .compactHead {
   height: 55px;
   border-bottom: 1px solid var(--ld-chat-line);
@@ -460,6 +466,9 @@
 }
 .schedule > .heading {
   width: 100%;
+}
+.schedule:only-child {
+  grid-column: 1 / -1;
 }
 .schedule > .heading .emptyAction {
   margin-left: auto;
@@ -593,6 +602,26 @@
   flex: 1;
   min-width: 0;
 }
+.sourceGroup,
+.used,
+.local {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+}
+.additional {
+  display: flex;
+  flex-wrap: wrap;
+  width: 100%;
+  gap: 8px;
+}
+.sourceGroup {
+  gap: 8px;
+}
+.sourceGroup > span {
+  flex: none;
+}
 .used,
 .local,
 .secondary {
@@ -604,6 +633,64 @@
   background: var(--ld-chat-dim);
   color: var(--ld-chat-muted);
 }
+.used,
+.local {
+  padding: 0 4px;
+  gap: 0;
+  max-width: min(100%, 224px);
+}
+.sourceTitle,
+.fragment,
+.more {
+  min-height: 27px;
+  gap: 3px;
+  padding: 0 4px;
+}
+.fragment {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.citation {
+  min-height: 20px;
+  padding-inline: 3px;
+  font-size: 12px;
+  vertical-align: 1px;
+}
+.citation,
+.more {
+  color: var(--ld-chat-accent);
+}
+.more[aria-expanded='true'] .icon {
+  transform: rotate(180deg);
+}
+.preview {
+  border-radius: 10px;
+  padding: 8px 12px;
+  background: #fafaf8;
+  font-size: 12px;
+  color: var(--ld-chat-muted);
+}
+.preview:focus-visible,
+.quote:focus-visible {
+  outline: 1px solid var(--ld-chat-accent);
+  outline-offset: -1px;
+}
+.preview .row > span {
+  flex: 1;
+}
+.preview .button {
+  flex: none;
+  min-width: 24px;
+  color: var(--ld-chat-accent);
+}
+.quote {
+  margin-top: 4px;
+  max-height: 18vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--ld-chat-copy);
+  font-size: 13px;
+}
 .used {
   color: var(--ld-chat-accent);
   background: var(--ld-chat-tint);
@@ -612,6 +699,18 @@
   border: 1px solid var(--ld-chat-line);
   background: white;
   min-height: 31px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.destination {
+  display: block;
+  text-align: left;
+  color: var(--ld-chat-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  max-height: 12vh;
+  overflow: auto;
 }
 .copy {
   width: 30px;
@@ -823,6 +922,9 @@
   padding: 0 8px;
   color: var(--ld-chat-accent);
 }
+.info .button + .button {
+  margin-left: 0;
+}
 .alert .button {
   background: white;
   color: var(--ld-chat-ink);
@@ -952,6 +1054,16 @@
   background: var(--ld-chat-side);
   width: 100%;
 }
+.field {
+  display: grid;
+  gap: 5px;
+  font-size: 13px;
+  color: var(--ld-chat-muted);
+}
+.field .filter {
+  min-width: 0;
+  color: var(--ld-chat-ink);
+}
 .option {
   display: flex;
   align-items: center;
@@ -964,6 +1076,17 @@
   margin-left: auto;
   color: var(--ld-chat-muted);
   font-size: 12px;
+}
+.vaultOption {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 9px;
+  padding: 6px 0;
+}
+.vaultOption small {
+  grid-column: 2;
+  margin-left: 0;
+  overflow-wrap: anywhere;
 }
 .option input {
   accent-color: var(--ld-chat-accent);

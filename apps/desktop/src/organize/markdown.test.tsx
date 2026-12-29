@@ -1,11 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test, vi } from 'vitest';
 import { ReviewCard } from './ReviewCard';
+import { ReviewPanel } from './ReviewPanel';
+import { originalExcerpt } from './Placement';
+import { memoryLabel } from './Library';
 import { MemoryReferences, OrganizePanel } from './index';
 import { describe, patch, regroup, scanSections } from './markdown';
 import { plan, type FileReview } from './review';
-import { validName } from './TargetPicker';
-import { item, note, refund, setup, source } from './testSupport';
+import { TargetAdjustments, validName } from './TargetPicker';
+import { item, memory, note, refund, setup, source } from './testSupport';
 
 function file(content: string, text: string, section?: string): FileReview {
   const target = {
@@ -58,6 +61,35 @@ test('a precise rule replacement leaves other sentences in its paragraph byte-fo
   expect(plan(review, { one: { mode: 'replace' } }).content).toBe(
     original.replace(oldRule, newRule),
   );
+});
+test.each([
+  ['切断电源后必须核验编号。', '切断电源后可以免验编号。', true],
+  ['装箱前扫描批号。', '装箱后扫描批号。', true],
+  ['先封存样品，再核对温度。', '先核对温度，再封存样品。', true],
+  ['验收时限为七天。', '验收时限为三天。', true],
+  ['凭证保存30天。', '凭证保存60天。', true],
+  ['先核对样品和流水。', '样品归还后记录温度。', false],
+  ['登机前核对证件。', '登机后收起证件。', false],
+  ['甲组不得移动设备。', '乙组可以移动设备。', false],
+  ['样品不得拆封。', '样品可以登记。', false],
+  ['样品不得拆封。', '包裹拆封。', false],
+  ['必须核对编号，不能擅自销毁。', '可以核对编号，随后归档。', false],
+  ['样品保存30天。', '样品数量为60件。', false],
+])('requires the same action or subject to infer opposition %#', (old, current, blocked) => {
+  const review = file('# 细则\n\n' + old, current, '细则');
+  const preview = plan(review, {});
+  expect(!!preview.edits[0].conflict).toBe(blocked);
+  if (blocked) {
+    expect(preview.content).toBeUndefined();
+    expect(plan(review, { one: { mode: 'replace' } }).content).toBe('# 细则\n\n' + current);
+  } else expect(preview.content).toContain(current);
+});
+test('a previous conclusion remains explicitly replaceable without a polarity word', () => {
+  const old = '物料送往东库。';
+  const review = file('# 物料\n\n' + old, '物料送往西库。', '物料');
+  review.members[0].item.previous = { text: old, version: '1' };
+  expect(plan(review, {}).edits[0].conflict?.text).toBe(old);
+  expect(plan(review, { one: { mode: 'replace' } }).content).toBe('# 物料\n\n物料送往西库。');
 });
 test('unheaded multi-paragraph text waits for a user-selected position', () => {
   const original = '第一段\n\n第二段\n\n第三段';
@@ -176,6 +208,82 @@ test('shows the exact target and separate disclosure; a conflicted file has no s
   expect(blocked).not.toContain('type="checkbox"');
   for (const label of [oldRule, newRule, '保留原文', '替换旧规则', '补充适用条件'])
     expect(blocked).toContain(label);
+});
+test('adjusting a destination and adding another remain distinct operations', () => {
+  const review = file(source, refund, '退款条件');
+  const markup = renderToStaticMarkup(
+    <TargetAdjustments {...cardProps} item={review.members[0].item} index={0} />,
+  );
+  expect(markup.match(/更换目标/g)).toHaveLength(1);
+  expect(markup.match(/添加目标/g)).toHaveLength(1);
+  expect(markup.match(/移除目标/g)).toHaveLength(1);
+  expect(markup).toContain('再写入一篇笔记');
+  expect(markup).toContain('aria-label="新笔记名称"');
+});
+test('the normal preview keeps controls folded, displays a zero count and preserves full mode', () => {
+  const result = plan(file(source, refund, '退款条件'), {});
+  const normal = renderToStaticMarkup(<ReviewCard {...cardProps} file={result} />);
+  expect(normal).toContain('调整写入');
+  expect(normal).toContain('aria-label="选择写入');
+  expect(normal).not.toContain('<select');
+  expect(normal).not.toContain('<textarea');
+  expect(normal).not.toContain('核对原句');
+  expect(normal).not.toContain('当前笔记原文');
+  const full = renderToStaticMarkup(<ReviewCard {...cardProps} full single file={result} />);
+  expect(full).toContain('当前笔记原文');
+  expect(full).toContain('全文重整预览');
+  const { ctx } = setup();
+  const view = renderToStaticMarkup(
+    <ReviewPanel
+      {...ctx}
+      {...cardProps}
+      data={{ memory: memory(), warning: '', full: false }}
+      onClose={vi.fn()}
+      onBack={vi.fn()}
+      onFull={vi.fn()}
+      setBusy={vi.fn()}
+      onReference={vi.fn()}
+      onNotice={vi.fn()}
+      refresh={vi.fn()}
+      updated={vi.fn()}
+    />,
+  );
+  expect(view).toContain('role="region"');
+  expect(view).toMatch(/<button disabled=""[^>]*>确认写入 0 篇/);
+});
+test('an ambiguous preview exposes only the necessary position choice before adjustments', () => {
+  const review = file('开篇\n\n另一段', refund);
+  const markup = renderToStaticMarkup(<ReviewCard {...cardProps} file={plan(review, {})} />);
+  expect(markup.match(/<select/g)).toHaveLength(1);
+  expect(markup).toContain('未能可靠定位');
+  expect(markup).toContain('段落后');
+  expect(markup).toContain('aria-label="写入位置');
+  expect(markup).toMatch(/type="checkbox"[^>]*disabled/);
+});
+test('the original excerpt follows the chosen block, skipping later paragraphs and fenced content', () => {
+  const before = '# 审核\n\n第一段。\n\n第二段。\n\n~~~txt\n不相关的示例\n~~~\n\n尾句。';
+  const review = file(before, '新增审核步骤。', '审核');
+  const positioned = plan(review, { one: { position: 0, paragraph: before.indexOf('第二段') } });
+  expect(originalExcerpt(positioned.edits[0])).toBe('第二段。');
+  const table = plan(file(source, refund, '退款条件'), {});
+  expect(originalExcerpt(table.edits[0])).toContain('阶段');
+  expect(originalExcerpt(table.edits[0])).toContain('待付款');
+  expect(originalExcerpt(table.edits[0])).not.toContain('尾行');
+});
+test('memory cards show distinct first sentences and retain their conversation source', () => {
+  const first = item('周三送达。登记后分拣。', 'a');
+  const next = item('周四返还。', 'b');
+  const m = memory([first, next]);
+  expect(memoryLabel(m, first)).toEqual({
+    title: '周三送达。',
+    body: '登记后分拣。',
+    source: m.title,
+  });
+  expect(memoryLabel(m, next)).toEqual({ title: '周四返还。', body: '', source: m.title });
+  const repeated = item('周三送达。另一批次。', 'c');
+  m.items.push(repeated);
+  expect(memoryLabel(m, repeated).title).not.toBe(memoryLabel(m, first).title);
+  expect(memoryLabel(memory([next]), next).title).toBe(m.title);
 });
 test('single-note conversations cannot open the cross-conversation library', () => {
   const { ctx, api, a } = setup();

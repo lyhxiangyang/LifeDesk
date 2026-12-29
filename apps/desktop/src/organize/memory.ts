@@ -24,10 +24,31 @@ export function isBook(value: Memory | null, key: string): value is Memory {
     Array.isArray(value.attempts)
   );
 }
+// Older books used search snippets as destinations, sometimes in pairs.
+// Unconfirmed guesses can be offered as choices but not silently resumed.
+export function clarifyTargets(memory: Memory): Memory {
+  if (memory.docId !== null) return memory;
+  const items = memory.items.map((item) => {
+    if (item.manualTargets || !item.targets.some((t) => t.revision && t.anchor === undefined))
+      return item;
+    const legacy = item.targets.map((t) =>
+      t.revision && t.anchor === undefined ? { ...t, anchor: null } : t,
+    );
+    const attempted = memory.attempts.some((a) =>
+      a.entries.some((e) =>
+        e.owners.some((o) => o.itemId === item.id && o.version === item.version),
+      ),
+    );
+    return attempted || legacy.some((t) => !t.revision)
+      ? { ...item, targets: legacy }
+      : { ...item, targets: [], candidates: legacy };
+  });
+  return { ...memory, items };
+}
 export async function book(api: DesktopApi, key: string) {
   const value = await api.get<Memory>('memories', key);
   check(value === null || isBook(value, key), 'state');
-  return value;
+  return value && clarifyTargets(value);
 }
 
 // Serialize edits from different mounted panels. A deleted or newer book must
@@ -162,7 +183,7 @@ export async function memorySummary(api: DesktopApi, conversationId: string) {
   const rows = await ledger(api, memory);
   return {
     exists: memory.items.length > 0,
-    pending: memory.enabled ? memory.items.reduce((n, i) => n + pending(i, rows), 0) : 0,
+    pending: memory.enabled ? memory.items.filter((item) => pending(item, rows) > 0).length : 0,
   };
 }
 
@@ -184,6 +205,8 @@ export function replaceConclusion(
     id: old.id,
     version: String(Number(old.version) + 1),
     previous: { version: old.version, text: old.text },
+    candidates: undefined,
+    manualTargets: old.manualTargets,
     targets: old.targets.map((target) => {
       const row = outcome(rows, old, target);
       const updated = row && receiptNote(row);

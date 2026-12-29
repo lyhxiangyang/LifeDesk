@@ -44,6 +44,8 @@ export interface Target {
   path: string;
   section?: string;
   revision?: string;
+  // A block offset is valid for this exact revision only. Null requires a choice.
+  anchor?: number | null;
 }
 
 export interface Conclusion {
@@ -57,6 +59,8 @@ export interface Conclusion {
   sourceVaults: string[];
   enabled: boolean;
   targets: Target[];
+  candidates?: Target[];
+  manualTargets?: boolean;
   previous?: { version: string; text: string };
 }
 

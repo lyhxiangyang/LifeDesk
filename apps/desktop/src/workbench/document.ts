@@ -50,6 +50,7 @@ export class NoteSession {
   private timer?: ReturnType<typeof setTimeout>;
   private generation = 0;
   private journalPending = false;
+  private journaling = false;
   private savingAfterComposition = false;
   private pastes = 0;
   private closed = false;
@@ -102,6 +103,7 @@ export class NoteSession {
       this.pastes > 0 ||
       this.stored !== null ||
       this.journalPending ||
+      this.journaling ||
       !!this.draftError
     );
   }
@@ -206,6 +208,7 @@ export class NoteSession {
   }
 
   private async persist() {
+    this.journaling = true;
     const draft = this.draft;
     try {
       if (draft) {
@@ -227,6 +230,8 @@ export class NoteSession {
       this.draftError = '本机草稿未同步。' + explain(error);
       if (['draftConflict', 'conflict'].includes(errorCode(error))) this.pause(explain(error));
       return false;
+    } finally {
+      this.journaling = false;
     }
   }
 
@@ -261,7 +266,14 @@ export class NoteSession {
         this.pause('磁盘原文已变化，请先核对。');
         if (this.dirty && !this.composing) await this.persist();
       } else {
+        // A read-only change remounts the editor surface. Let any composition
+        // finish against its original writable surface first.
+        if (this.info.readOnly !== disk.info.readOnly && !(await this.waitForInput())) {
+          this.pause('请完成输入后重新核对。');
+          return null;
+        }
         this.base = disk;
+        if (this.dirty && disk.info.readOnly) this.pause(explain({ code: 'readOnly' }));
       }
       return disk;
     } catch (error) {
@@ -298,7 +310,11 @@ export class NoteSession {
         return false;
       }
       if (this.info.readOnly) return false;
-      if (!this.dirty) return this.persist();
+      if (!this.dirty) {
+        const saved = await this.persist();
+        this.changed();
+        return saved && !this.unsaved;
+      }
       const { vaultId, id: noteId, version: baseVersion } = this.info;
       const content = this.value;
       this.writing = true;
@@ -394,13 +410,18 @@ export class NoteSession {
     });
   }
 
-  async settle() {
+  async waitForInput() {
     // Never force-commit or discard an IME candidate on a native window close.
     const deadline = Date.now() + 2000;
     while (this.composing || this.pastes) {
       if (Date.now() >= deadline) return false;
       await delay(20);
     }
+    return true;
+  }
+
+  async settle() {
+    if (!(await this.waitForInput())) return false;
     await this.tail;
     return !this.composing && !this.pastes;
   }

@@ -126,6 +126,8 @@ export class Notebook {
   async open(info: NoteInfo, preferred?: Draft) {
     const key = keyOf(info);
     const request = ++this.navigation;
+    if (this.current?.composing && !(await this.current.waitForInput())) throw { code: 'busy' };
+    if (request !== this.navigation || this.locked) return null;
     let tab = this.tabs.get(key);
     if (tab) {
       void tab.recheck();
@@ -172,8 +174,10 @@ export class Notebook {
     try {
       if (!(await tab.settle())) return false;
       if (choice === 'save' && !(await tab.save())) return false;
+      const revision = tab.revision;
       if (choice === 'keep' && !(await tab.flushDraft())) return false;
       if (
+        tab.revision !== revision ||
         tab.composing ||
         tab.writing ||
         this.tabs.get(tab.key) !== tab ||

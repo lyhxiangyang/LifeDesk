@@ -143,3 +143,123 @@ test('failed draft discovery cannot silently open an unrelated fresh session', a
   expect((await book.open(snapshot().info))?.value).toBe(draft.content);
   expect(book.unavailable.size).toBe(0);
 });
+
+test('same document in both panes shares one editor state, tab and commit', async () => {
+  const { api, updated } = setup();
+  const book = new Notebook(api, updated);
+  const tab = (await book.open(snapshot().info))!;
+  book.compare();
+  expect(book.left).toBe(book.right);
+  tab.edit('左栏');
+  book.select('right');
+  expect(book.current).toBe(tab);
+  expect(book.current?.unsaved).toBe(true);
+  book.current!.edit('右栏');
+  book.select('left');
+  expect(book.current?.value).toBe('右栏');
+  await vi.advanceTimersByTimeAsync(1500);
+  expect(api.saveNote).toHaveBeenCalledTimes(1);
+  expect(api.saveNote).toHaveBeenCalledWith(
+    expect.objectContaining({ tabId: tab.tabId, content: '右栏' }),
+  );
+  expect(book.tabs.size).toBe(1);
+  book.compare();
+  expect(book.current).toBe(tab);
+  expect(book.split).toBe(false);
+});
+
+test('opening into the focused pane keeps the other tab and a hidden draft alive', async () => {
+  const { api, updated } = setup();
+  const book = new Notebook(api, updated);
+  const a = (await book.open(snapshot().info))!;
+  const b = (await book.open(snapshot('原文', 'v1', 'b').info))!;
+  book.compare();
+  expect(book.left).toBe(b.key);
+  expect(book.right).toBe(a.key);
+  a.edit('甲');
+  book.select('right');
+  await book.open(b.info);
+  expect(book.left).toBe(book.right);
+  expect(book.current).toBe(b);
+  b.edit('乙');
+  await vi.advanceTimersByTimeAsync(1600);
+  expect(api.saveNote.mock.calls.map(([r]) => [r.vaultId, r.content])).toEqual([
+    ['a', '甲'],
+    ['b', '乙'],
+  ]);
+  expect(book.tabs.get(a.key)).toBe(a);
+  expect(await book.close(b, 'clean')).toBe(true);
+  expect(book.split).toBe(false);
+  expect(book.current).toBe(a);
+});
+
+test('exit waits for an in-flight image paste and the resulting Markdown update', async () => {
+  const { api, updated } = setup();
+  const book = new Notebook(api, updated);
+  const tab = (await book.open(snapshot().info))!;
+  const image = deferred<string>();
+  api.pasteImage.mockReturnValueOnce(image.promise);
+  const file = new File(['png'], 'image.png', { type: 'image/png' });
+  const pasted = tab.paste(file).then((path) => tab.edit('![](' + path + ')'));
+  expect(book.hasUnsaved()).toBe(true);
+  const closing = book.prepareToClose();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(book.locked).toBe(false);
+  image.resolve('attachments/image.png');
+  await pasted;
+  await vi.advanceTimersByTimeAsync(40);
+  expect(await closing).toBe(true);
+  expect(api.pasteImage).toHaveBeenCalledWith('a', 'note', file);
+  expect(api.putDraft).toHaveBeenCalledWith(
+    expect.objectContaining({ content: '![](attachments/image.png)' }),
+  );
+  expect(api.saveNote).not.toHaveBeenCalled();
+});
+
+test('exit waits for the newest text behind a pending disk write', async () => {
+  const { api, updated } = setup();
+  const book = new Notebook(api, updated);
+  const tab = (await book.open(snapshot().info))!;
+  const pending = deferred<NoteSnapshot>();
+  api.saveNote.mockReturnValueOnce(pending.promise);
+  tab.edit('一');
+  const save = tab.save();
+  await vi.advanceTimersByTimeAsync(0);
+  tab.edit('二');
+  const closing = book.prepareToClose();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(book.locked).toBe(false);
+  pending.resolve(snapshot('一', 'v2'));
+  await save;
+  expect(await closing).toBe(true);
+  expect(api.putDraft).toHaveBeenLastCalledWith(
+    expect.objectContaining({ content: '二', baseVersion: 'v2' }),
+  );
+});
+
+test('uncommitted composition times out safely and prevents a pane switch or exit', async () => {
+  const { api, updated } = setup();
+  const book = new Notebook(api, updated);
+  const tab = (await book.open(snapshot().info))!;
+  book.compare();
+  tab.composition(true);
+  book.select('right');
+  expect(book.focus).toBe('left');
+  const closing = book.prepareToClose();
+  await vi.advanceTimersByTimeAsync(2100);
+  expect(await closing).toBe(false);
+  expect(book.locked).toBe(false);
+  expect(api.putDraft).not.toHaveBeenCalled();
+  expect(api.saveNote).not.toHaveBeenCalled();
+});
+
+test('failed explicit deletion leaves the recovery entry intact', async () => {
+  const { api, updated } = setup();
+  api.listDrafts.mockResolvedValue([draft]);
+  api.discardDraft.mockRejectedValue({ code: 'state' });
+  const book = new Notebook(api, updated);
+  await book.loadDrafts('a');
+  await expect(book.discard(draft)).rejects.toMatchObject({ code: 'state' });
+  expect(book.pending).toEqual([draft]);
+  expect((await book.open(snapshot().info, draft))?.value).toBe(draft.content);
+});

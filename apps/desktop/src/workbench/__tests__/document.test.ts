@@ -193,3 +193,89 @@ test('a journal error blocks exit, then a retry persists the newest draft', asyn
   expect(api.putDraft).toHaveBeenLastCalledWith(expect.objectContaining({ content: '末' }));
   expect(doc.draftError).toBe('');
 });
+
+test('an older automatic save cannot send the pre-edit text after a slow journal write', async () => {
+  const { api, doc } = setup();
+  const journal = deferred<void>();
+  api.putDraft.mockReturnValueOnce(journal.promise);
+  doc.edit('停顿');
+  await vi.advanceTimersByTimeAsync(1600);
+  doc.edit('停顿后继续输入');
+  journal.resolve();
+  await vi.advanceTimersByTimeAsync(1499);
+  expect(api.saveNote).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(api.saveNote).toHaveBeenCalledTimes(1);
+  expect(api.saveNote).toHaveBeenCalledWith(expect.objectContaining({ content: '停顿后继续输入' }));
+});
+
+test('a recovered draft uses its old base until native resume actually succeeds', async () => {
+  const { api } = setup();
+  const disk = snapshot('磁盘新版', 'v3');
+  const doc = new NoteSession(api, disk.info, disk, draft, vi.fn(), vi.fn());
+  api.readNote.mockResolvedValue(disk);
+  api.resumeDraft.mockRejectedValueOnce({ code: 'conflict' });
+  doc.edit('继续写');
+  expect(await doc.resolve(disk, doc.revision, 'draft')).toBe(false);
+  expect(doc.draft).toEqual({ ...draft, content: '继续写', paused: true });
+  await vi.advanceTimersByTimeAsync(2000);
+  expect(api.saveNote).not.toHaveBeenCalled();
+  expect(await doc.resolve(disk, doc.revision, 'draft')).toBe(true);
+  expect(doc.draft?.baseVersion).toBe('v3');
+  expect(await doc.save()).toBe(true);
+});
+
+test('if disk already contains the recovered text, accepting it clears only that journal', async () => {
+  const { api } = setup();
+  const disk = snapshot(draft.content, 'v2');
+  api.readNote.mockResolvedValue(disk);
+  const doc = new NoteSession(api, disk.info, disk, draft, vi.fn(), vi.fn());
+  expect(await doc.resolve(disk, 0, 'disk')).toBe(true);
+  expect(api.discardDraft).toHaveBeenCalledWith('a', 'note', 'previous');
+  expect(doc.unsaved).toBe(false);
+  expect(api.saveNote).not.toHaveBeenCalled();
+});
+
+test('a failed discard leaves the document and recoverable draft unchanged', async () => {
+  const { api, doc } = setup();
+  doc.edit('我的内容');
+  const disk = snapshot('其他内容', 'v3');
+  api.readNote.mockResolvedValue(disk);
+  await doc.recheck();
+  api.discardDraft.mockRejectedValueOnce({ code: 'state' });
+  expect(await doc.resolve(disk, doc.revision, 'disk')).toBe(false);
+  expect(doc.value).toBe('我的内容');
+  expect(doc.draft?.content).toBe(doc.value);
+  expect(doc.problem).toBeTruthy();
+});
+
+test('permission changes wait for committed IME text and keep a read-only draft', async () => {
+  const { api, doc } = setup();
+  doc.composition(true);
+  const disk = snapshot();
+  disk.info.readOnly = true;
+  api.readNote.mockResolvedValue(disk);
+  const read = doc.recheck();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(doc.info.readOnly).toBe(false);
+  doc.edit('上屏');
+  doc.composition(false);
+  await vi.advanceTimersByTimeAsync(2000);
+  await read;
+  expect(doc.info.readOnly).toBe(true);
+  expect(api.putDraft).toHaveBeenLastCalledWith(
+    expect.objectContaining({ content: '上屏', paused: true }),
+  );
+  expect(api.saveNote).not.toHaveBeenCalled();
+});
+
+test('a foreign response cannot advance the version or clear the original draft', async () => {
+  const { api, doc, updated } = setup();
+  doc.edit('我的内容');
+  api.saveNote.mockResolvedValueOnce(snapshot('我的内容', 'v3', 'other'));
+  expect(await doc.save()).toBe(false);
+  expect(doc.info.vaultId).toBe('a');
+  expect(doc.info.version).toBe('v1');
+  expect(doc.draft?.paused).toBe(true);
+  expect(updated).not.toHaveBeenCalled();
+});

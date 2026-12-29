@@ -34,4 +34,19 @@ import { MarkdownEditor } from '@lifedesk/editor';
 
 在包目录运行 `pnpm typecheck` 和 `pnpm test`。用 `pnpm test:browser` 启动仅监听回环地址的 Vite 实例，打开其 `/tests/` 查看虚构样本，`/tests/?run` 运行界面回归。生产构建先运行 `pnpm test:browser:build`，再用 `pnpm test:browser:preview` 打开 `/?run`。完成后 `output[data-complete]` 标示结果。
 
-长文用例在中段插入 100 次中文，默认测到下一次定时任务读取 DOM 布局。查询参数 `?run&frames` 改为测到下一次 requestAnimationFrame。可从 `window.editTimes` 获取原始毫秒值。两者均受浏览器调度影响，后台限帧会显著拉长结果。浏览器用例模拟 composition 事件，不能替代桌面 WebView 与系统中文输入法验证。
+长文用例在中段插入 100 次中文，默认在下一个任务读取 DOM 布局。用 `?run&frames` 在可见页面测到下一次 `requestAnimationFrame` 回调，并检查编辑段落在视口内。`window.editTimes` 保留原始毫秒值。合成的组词、按键与粘贴事件只验证编辑器对事件的处理，系统中文输入法、实际按键和剪贴板仍需两端人工核对。
+
+### 原生 WebView 回归
+
+在仓库根目录安装锁定依赖后执行以下命令。若已运行 `pnpm test`，可以直接复用它生成的示例程序，省略 `cargo build`。
+
+```sh
+node --test scripts/editor-webview.test.mjs
+pnpm --dir packages/editor test:browser:build
+cargo build --locked -p lifedesk --example editor_webview
+node scripts/editor-webview.mjs
+```
+
+独立的 Cargo 示例通过内存中的自定义协议加载打包测试页。脚本在临时目录中启动隐藏的 WKWebView 或 WebView2，120 秒超时，退出后清理。后台可能暂停动画帧，本地只报告 DOM 布局耗时，不判定显示性能。
+
+[Desktop CI](../../.github/workflows/ci.yml) 在两个托管运行器上给最后一条命令添加 `--frames`，显示测试窗口。日志包含系统和引擎版本、16 组结果、100 个样本及 P95。页面隐藏、帧等待超时、报告缺失、场景失败或可见帧 P95 超过 50 毫秒都会使步骤失败。回调发生在绘制前，只能近似反映可见反馈延迟。

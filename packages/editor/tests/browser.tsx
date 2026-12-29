@@ -1,4 +1,5 @@
-import { StrictMode, useState } from 'react';
+import { StrictMode, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { MarkdownEditor, type MarkdownEditorProps } from '../src';
 import { EditorView } from '@codemirror/view';
@@ -6,6 +7,8 @@ import { longSample, sample } from './fixture';
 
 const root = createRoot(document.querySelector('#editor')!);
 const output = document.querySelector('output')!;
+const query = new URLSearchParams(location.search);
+const frames = query.has('frames');
 const log: {
   changes: string[];
   saved: string[];
@@ -20,10 +23,30 @@ const log: {
   composing: [],
 };
 let value = '';
-const wait = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+// Hidden WebViews can coalesce even 0 ms timers to one per second. Yield to
+// mutation observers and React without pretending that a task is a frame.
+function nextTask() {
+  return new Promise<void>((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      port2.close();
+      resolve();
+    };
+    port2.postMessage(null);
+  });
+}
+async function wait(ms = 30) {
+  if (document.hidden) await nextTask();
+  else await delay(ms);
+  await until(() => !log.changes.length || value === log.changes.at(-1), 'controlled host render');
+}
 function App(props: Partial<MarkdownEditorProps>) {
   const [text, setText] = useState(props.value ?? sample);
-  value = text;
+  useLayoutEffect(() => {
+    value = text;
+  }, [text]);
   return (
     <MarkdownEditor
       documentId="fog"
@@ -50,19 +73,23 @@ function App(props: Partial<MarkdownEditorProps>) {
     />
   );
 }
+function resetLog() {
+  for (const entries of Object.values(log)) entries.length = 0;
+}
 let serial = 0;
 function show(props: Partial<MarkdownEditorProps> = {}) {
-  for (const entries of Object.values(log)) entries.length = 0;
-  root.render(
-    <StrictMode>
-      <App key={++serial} {...props} />
-    </StrictMode>,
+  resetLog();
+  // Only mount the fixture synchronously. Otherwise ready() can see the
+  // previous document's enabled toolbar while React is scheduling the new one.
+  flushSync(() =>
+    root.render(
+      <StrictMode>
+        <App key={++serial} {...props} />
+      </StrictMode>,
+    ),
   );
 }
 Object.assign(window, { fixture: { show, log, value: () => value } });
-show();
-await wait();
-output.textContent = 'Ready';
 
 const find = (selector: string) => document.querySelector<HTMLElement>(selector);
 const button = (label: string) =>
@@ -76,10 +103,11 @@ function check(condition: unknown, message: string) {
 }
 async function until(test: () => unknown, name: string) {
   const deadline = performance.now() + 5000;
-  while (!test()) {
+  for (let attempt = 0; !test(); attempt++) {
     if (performance.now() > deadline)
       throw new Error('Timed out: ' + name + ' ' + (notice() || ''));
-    await wait(12);
+    if (attempt < 3) await nextTask();
+    else await delay(12);
   }
 }
 async function ready() {
@@ -88,13 +116,11 @@ async function ready() {
 }
 async function open(props: Partial<MarkdownEditorProps> = {}) {
   show(props);
-  await wait(20);
   await ready();
 }
 async function click(label: string) {
-  const item = button(label);
-  check(item && !item.disabled, label + ' unavailable');
-  item!.click();
+  await until(() => button(label)?.disabled === false, label + ' unavailable');
+  button(label)!.click();
   await wait(15);
   await ready();
 }
@@ -113,15 +139,24 @@ function key(target: HTMLElement, key: string, options: KeyboardEventInit = {}) 
     new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...options }),
   );
 }
+function paste(target: HTMLElement, clipboardData: DataTransfer) {
+  const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData });
+  // A synthetic paste with an empty payload could make the rejection tests pass by accident.
+  check(
+    event.clipboardData?.files.item(0)?.type === 'image/png' ||
+      event.clipboardData?.getData('text/html').includes('pasted.png'),
+    'WebView dropped the synthetic clipboard payload',
+  );
+  check(!target.dispatchEvent(event), 'paste was not intercepted');
+}
 function imagePaste(target: HTMLElement) {
   const clipboardData = new DataTransfer();
   clipboardData.items.add(new File(['sample'], 'fog.png', { type: 'image/png' }));
-  target.dispatchEvent(
-    new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }),
-  );
+  paste(target, clipboardData);
 }
 async function scenario(name: string, run: () => Promise<void>) {
   output.textContent = name;
+  document.title = 'editor-test:running ' + name;
   try {
     await run();
     results.push('PASS ' + name);
@@ -144,8 +179,14 @@ async function run() {
         'reverse selection in Markdown',
       );
       await click('所见即所得');
-      await new Promise(requestAnimationFrame);
-      check(getSelection()!.toString() === '东方', 'reverse selection in rich text');
+      if (frames && !document.hidden) await nextFrame();
+      await until(() => getSelection()!.toString() === '东方', 'reverse selection in rich text');
+      const selection = getSelection()!;
+      const end = selection.getRangeAt(0);
+      check(
+        selection.anchorNode === end.endContainer && selection.anchorOffset === end.endOffset,
+        'rich selection direction changed',
+      );
     }
     check(!log.changes.length && !log.saved.length, 'mode switch emitted changes');
     await click('保存');
@@ -192,33 +233,75 @@ async function run() {
       } else await select('.ProseMirror p', 2);
       const target = mode === 'source' ? source().contentDOM : rich();
       target.focus();
-      target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+      const draft = () =>
+        mode === 'source' ? source().state.doc.toString() : target.querySelector('p')!.textContent;
       const update = (text: string) => {
         if (mode === 'source') {
           source().dispatch({ changes: { from: 2, to: source().state.doc.length, insert: text } });
         } else {
           const node = target.querySelector('p')!.firstChild!;
           getSelection()!.setBaseAndExtent(node, 2, node, node.textContent!.length);
-          insert(text);
+          if (text) insert(text);
+          else check(document.execCommand('delete'), 'cancel preedit');
         }
       };
-      update('san');
-      await wait();
+      const start = async () => {
+        target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+        update('san');
+        await until(() => button('源码')?.disabled, 'composition lock');
+        check(draft() === '薄雾san', 'missing preedit');
+      };
+      const end = (data: string) =>
+        target.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data }));
+
+      await start();
+      // Exercise a final input delivered after compositionend, including cancellation.
+      end('');
+      update('');
+      await until(() => button('源码')?.disabled === false, 'composition cancel');
+      check(
+        log.composing.join() === 'true,false' &&
+          !log.saved.length &&
+          !log.changes.length &&
+          value === '薄雾' &&
+          draft() === value &&
+          button('撤销')?.disabled,
+        'cancelled preedit changed draft or history',
+      );
+      log.composing.length = 0;
+
+      await start();
       key(target, 's', { ctrlKey: true, isComposing: true });
       key(target, 'z', { metaKey: true, isComposing: true });
       key(target, 'Enter', { isComposing: true });
       check(button('源码')?.disabled && button('所见即所得')?.disabled, 'commands not locked');
       check(!log.saved.length && !log.changes.length, 'preedit leaked');
       update('散');
-      target.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true, data: '散' }));
-      await wait(75);
+      end('散');
+      await until(
+        () =>
+          log.composing.at(-1) === false &&
+          button('保存')?.disabled === false &&
+          button('撤销')?.disabled === false &&
+          log.saved.length &&
+          value === log.changes[0],
+        'composition commit, deferred save and host render',
+      );
       check(
-        log.changes.length === 1 && value === '薄雾散' && log.saved[0] === value,
+        log.changes.length === 1 &&
+          log.saved.length === 1 &&
+          value === '薄雾散' &&
+          draft() === value &&
+          log.changes[0] === value &&
+          log.saved[0] === value,
         'commit/save mismatch',
       );
       check(log.composing.join() === 'true,false', 'composition signal');
       await click('撤销');
-      check(value === '薄雾' && button('撤销')?.disabled, 'composition undo');
+      check(
+        value === '薄雾' && button('撤销')?.disabled && log.saved.length === 1,
+        'composition undo',
+      );
     });
   }
 
@@ -366,22 +449,24 @@ async function run() {
   await scenario(
     'host replacement, read-only update and document switch clear stale history',
     async () => {
+      resetLog();
       let savedId = '';
       const controlled = async (id: string, text: string, readOnly = false) => {
-        root.render(
-          <MarkdownEditor
-            documentId={id}
-            value={text}
-            readOnly={readOnly}
-            onChange={(next) => {
-              value = next;
-            }}
-            onSave={(_text, id) => {
-              savedId = id;
-            }}
-          />,
+        flushSync(() =>
+          root.render(
+            <MarkdownEditor
+              documentId={id}
+              value={text}
+              readOnly={readOnly}
+              onChange={(next) => {
+                value = next;
+              }}
+              onSave={(_text, id) => {
+                savedId = id;
+              }}
+            />,
+          ),
         );
-        await wait();
         await ready();
       };
       await controlled('one', '甲');
@@ -440,7 +525,10 @@ async function run() {
           return new Promise((resolve) => canvas.toBlob(resolve));
         },
       });
-      await until(() => find('.ld-image img'), 'local image');
+      await until(
+        () => document.querySelector<HTMLImageElement>('.ld-image img')?.naturalWidth,
+        'local image decoded',
+      );
       check(log.images.join() === 'assets/abc def.png', 'invalid resource resolved');
       check(
         !find('a[href]') &&
@@ -455,9 +543,7 @@ async function run() {
         'text/html',
         '<img src="https://example.invalid/pasted.png"><script>throw 0</script>',
       );
-      rich().dispatchEvent(
-        new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
-      );
+      paste(rich(), data);
       await wait();
       check(!log.changes.length && !violations.length, 'unsafe DOM or network activity');
     } finally {
@@ -482,7 +568,7 @@ async function run() {
       },
     });
     imagePaste(rich());
-    await wait();
+    await until(notice, 'image failure notice');
     check(value === sample && notice() && !log.changes.length, 'failed paste changed document');
     let resolve!: (path: string) => void;
     await open({
@@ -511,33 +597,79 @@ async function run() {
     check(at >= 0, 'benchmark paragraph missing');
     const selector = '.ProseMirror > p:nth-of-type(' + (at + 1) + ')';
     await select(selector, 5);
+    const paragraph = find(selector)!;
+    const length = paragraph.textContent!.length;
+    const scroller = find('.ld-rich')!;
     const times: number[] = [];
-    const frames = location.search.includes('frames');
+    Object.assign(window, { editTimes: times, editTiming: frames ? 'frame' : 'layout' });
+    if (frames) {
+      paragraph.scrollIntoView({ block: 'center' });
+      await nextFrame();
+    }
     for (let i = 0; i < 100; i++) {
+      // Leave the previous frame callback before starting the next edit.
+      if (frames) await nextTask();
       const start = performance.now();
       insert('云');
-      if (frames) await new Promise(requestAnimationFrame);
-      else {
-        await wait(0);
-        check(find(selector)!.getBoundingClientRect().height > 0, 'visible layout');
+      if (frames) await nextFrame();
+      else await nextTask();
+      const rect = paragraph.getBoundingClientRect();
+      check(
+        rect.height > 0 &&
+          paragraph.textContent!.length === length + i + 1 &&
+          log.changes.length === i + 1,
+        'committed edit and layout',
+      );
+      if (frames) {
+        const viewport = scroller.getBoundingClientRect();
+        check(rect.top >= viewport.top && rect.bottom <= viewport.bottom, 'edit outside viewport');
       }
       times.push(performance.now() - start);
     }
+    await until(() => value === log.changes.at(-1), 'last edit rendered');
     check(
       log.changes.length === 100 &&
         value === longSample.replace('第62站，', '第62站，' + '云'.repeat(100)),
       '100 changes',
     );
-    Object.assign(window, { editTimes: times });
     results.push(
       (frames ? 'Input to next frame' : 'Input to DOM + layout') +
         ' p95 (ms) ' +
         [...times].sort((a, b) => a - b)[94]!.toFixed(1),
     );
   });
-  output.textContent = results.join('\n');
-  output.dataset.complete = String(results.every((result) => !result.startsWith('FAIL')));
-  await open();
 }
 
-if (location.search.includes('run')) await run();
+function nextFrame() {
+  check(document.visibilityState === 'visible', 'no visible frame in a hidden WebView');
+  return new Promise<void>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      cancelAnimationFrame(id);
+      reject(new Error('no animation frame within 2s'));
+    }, 2000);
+    const id = requestAnimationFrame(() => {
+      clearTimeout(timeout);
+      if (document.hidden) reject(new Error('WebView hidden during measurement'));
+      else resolve();
+    });
+  });
+}
+
+if (query.has('run')) {
+  window.addEventListener('error', (event) => results.push('FAIL page error ' + event.message));
+  window.addEventListener('unhandledrejection', (event) =>
+    results.push('FAIL unhandled rejection ' + String(event.reason)),
+  );
+  try {
+    await run();
+    await open();
+  } catch (error) {
+    results.push('FAIL test page ' + String(error));
+  }
+  output.textContent = results.join('\n');
+  output.dataset.complete = String(results.every((result) => !result.startsWith('FAIL')));
+  document.title = 'editor-test:complete';
+} else {
+  await open();
+  output.textContent = 'Ready';
+}

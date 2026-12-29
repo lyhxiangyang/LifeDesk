@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
-import { MemoryReferences } from '../organize';
+import { MemoryReferences } from '../organize/MemoryReferences';
 import { outdated, serviceFor } from './context';
 import { scopeLabel, submits } from './presentation';
 import { running } from './session';

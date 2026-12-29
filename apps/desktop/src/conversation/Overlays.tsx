@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { resolveService } from '../assistant';
-import { OrganizePanel } from '../organize';
+import { deferred } from '../deferred';
 import { selectedIds, serviceFor } from './context';
 import { history } from './presentation';
 import { Sidebar, ThreadButton } from './Navigation';
@@ -8,6 +8,12 @@ import { running } from './session';
 import { titleOf, type Thread } from './types';
 import { Button, Dialog, Icon, type Overlay, type View } from './ui';
 import s from './chat.module.css';
+
+const OrganizePanel = deferred(
+  '整理与记忆',
+  async () => (await import('../organize/OrganizePanel')).OrganizePanel,
+  (p) => p.onClose(),
+);
 
 function ScopePicker({ view }: { view: View }) {
   const {

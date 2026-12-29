@@ -3,7 +3,7 @@ import { expect, test } from 'vitest';
 import type { AssistantApi, Service, Settings, Usage } from '../assistant';
 import { cost, routingFor, totals, validEndpoint } from './model';
 import { ModelSettings, serviceMessage } from './ModelSettings';
-import { sectionFor } from './Settings';
+import { sectionFor } from './sections';
 
 const service: Service = {
   id: 'first',

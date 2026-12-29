@@ -64,11 +64,15 @@ vi.mock('./workbench', () => ({
     );
   },
 }));
-vi.mock('./schedule', () => ({
+vi.mock('./schedule/store', () => ({
   flushSchedule: mocks.flushSchedule,
+}));
+vi.mock('./schedule/HomeSchedule', () => ({
   HomeSchedule: ({ goSchedule }: { goSchedule: () => void }) => (
     <button onClick={goSchedule}>日程摘要</button>
   ),
+}));
+vi.mock('./schedule/Schedule', () => ({
   Schedule: ({ goHome }: { goHome: () => void }) => (
     <button onClick={() => goHome()}>日程返回</button>
   ),

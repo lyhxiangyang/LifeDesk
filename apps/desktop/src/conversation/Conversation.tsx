@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { memorySummary } from '../organize';
+import { memorySummary } from '../organize/memory';
 import { ChatSession } from './session';
 import { serviceFor } from './context';
 import { Continue, Header, Overview, Sidebar } from './Navigation';

@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { flushConversations } from '../conversation';
-import { flushSchedule } from '../schedule';
+import { flushSchedule } from '../schedule/store';
 import type { WorkbenchHandle } from '../workbench';
 import type { Library } from './library';
 import { closeSafely, type CloseIssue, type Operations } from './operations';

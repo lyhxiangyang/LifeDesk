@@ -1,4 +1,4 @@
-import { renderToStaticMarkup } from 'react-dom/server';
+import { renderToReadableStream, renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test, vi } from 'vitest';
 import type { DesktopApi } from '../../bridge';
 import { Workbench, type WorkbenchProps } from '..';
@@ -86,9 +86,9 @@ describe('workbench controls', () => {
     expect(html.match(/aria-selected="true"/g)).toHaveLength(1);
   });
 
-  test('a hidden tab still renders the real Markdown editor, without optional controls', () => {
+  test('a hidden tab still loads the real Markdown editor, without optional controls', async () => {
     const { doc } = setup();
-    const html = renderToStaticMarkup(
+    const stream = await renderToReadableStream(
       <NotePane
         tab={doc}
         api={shell().api}
@@ -103,6 +103,8 @@ describe('workbench controls', () => {
         backlinks={vi.fn()}
       />,
     );
+    await stream.allReady;
+    const html = await new Response(stream).text();
     expect(html).toContain('hidden=""');
     expect(html).toContain('inert=""');
     expect(html).toContain('Markdown 编辑器');

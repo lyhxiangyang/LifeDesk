@@ -10,5 +10,19 @@ export default defineConfig({
     strictPort: true,
     watch: { ignored: ['**/src-tauri/**'] },
   },
-  build: { target: ['safari15', 'chrome105'] },
+  build: {
+    target: ['safari15', 'chrome105'],
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Keep startup modules together without pulling in either editing engine.
+          groups: [
+            { name: 'startup', tags: ['$initial'] },
+            { name: 'codemirror', test: /[/\\]@codemirror[/\\](state|view)[/\\]/ },
+            { name: 'prosemirror', test: /[/\\]node_modules[/\\]prosemirror-/ },
+          ],
+        },
+      },
+    },
+  },
 });

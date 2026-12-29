@@ -10,17 +10,34 @@ import {
 import type { Window as NativeWindow } from '@tauri-apps/api/window';
 import type { NoteInfo } from '../bridge';
 import { Conversation, NoteConversation } from '../conversation';
-import { HomeSchedule, Schedule } from '../schedule';
-import { Workbench, type WorkbenchHandle } from '../workbench';
+import { deferred } from '../deferred';
+import { HomeSchedule } from '../schedule/HomeSchedule';
+import type { WorkbenchHandle } from '../workbench';
 import type { ShellTools, ToolProps } from './extensions';
 import { useExit } from './Exit';
 import { recentNotes, type Library } from './library';
 import type { Operations } from './operations';
 import { useResource } from './resources';
 import { Search } from './Search';
-import { Settings, sectionFor, type Section } from './Settings';
+import { sectionFor, type Section } from './sections';
 import { CloseButton, Dialog, composing, localError, mac } from './ui';
 import s from '../App.module.css';
+
+const Workbench = deferred(
+  '工作区',
+  async () => (await import('../workbench')).Workbench,
+  (p) => p.goHome(),
+);
+const Schedule = deferred(
+  '日程',
+  async () => (await import('../schedule/Schedule')).Schedule,
+  (p) => p.goHome(),
+);
+const Settings = deferred(
+  '设置',
+  async () => (await import('./Settings')).Settings,
+  (p) => p.toolProps.close(),
+);
 
 type Route = 'chat' | 'notes' | 'schedule';
 type ChatRequest = { nonce: string; vaultId?: string };

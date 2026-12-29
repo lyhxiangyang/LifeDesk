@@ -1,10 +1,15 @@
 import { memo, useEffect, useRef } from 'react';
-import { MarkdownEditor } from '@lifedesk/editor';
+import { deferred } from '../deferred';
 import type { DesktopApi, NoteInfo, VaultInfo } from '../bridge';
 import { Icon, VaultMark } from './controls';
 import type { NoteSession } from './document';
 import type { Notebook, Side } from './notebook';
 import { fileName, titleOf } from './paths';
+
+const MarkdownEditor = deferred(
+  '笔记编辑器',
+  async () => (await import('@lifedesk/editor')).MarkdownEditor,
+);
 
 interface TabsProps {
   book: Notebook;

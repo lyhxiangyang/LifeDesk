@@ -1,5 +1,24 @@
+html {
+  color-scheme: only light;
+  background: white;
+}
 body {
   margin: 0;
+}
+.loading {
+  padding: 1.5rem;
+  color: var(--shell-text, #182322);
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.loading button {
+  margin: 4px;
+  padding: 6px 14px;
+  border: 1px solid #bccbc7;
+  border-radius: 6px;
+  color: #145c5a;
+  background: white;
+  cursor: pointer;
 }
 
 .app,

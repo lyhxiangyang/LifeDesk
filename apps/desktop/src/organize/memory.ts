@@ -183,7 +183,7 @@ export async function memorySummary(api: DesktopApi, conversationId: string) {
   const rows = await ledger(api, memory);
   return {
     exists: memory.items.length > 0,
-    pending: memory.enabled ? memory.items.reduce((n, i) => n + pending(i, rows), 0) : 0,
+    pending: memory.enabled ? memory.items.filter((item) => pending(item, rows) > 0).length : 0,
   };
 }
 

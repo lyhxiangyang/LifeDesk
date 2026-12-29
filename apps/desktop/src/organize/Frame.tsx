@@ -25,7 +25,13 @@ export function Frame({ title, subtitle, children, footer, onClose, library, bus
         </div>
         {subtitle}
       </header>
-      <div className={s.scroll} aria-busy={busy}>
+      <div
+        className={s.scroll}
+        role="region"
+        aria-label={title + '内容'}
+        tabIndex={0}
+        aria-busy={busy}
+      >
         {children}
       </div>
       {footer && <footer className={library ? s.libraryFoot : s.foot}>{footer}</footer>}

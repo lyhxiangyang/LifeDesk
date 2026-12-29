@@ -3,7 +3,7 @@ import { check, codeOf, explain, fileName } from './common';
 import type { Generated } from './generate';
 import { localRecommendations, type Recommendation } from './recommend';
 import { Frame, Pair } from './Frame';
-import { type Decision } from './markdown';
+import { type Decision, ready } from './markdown';
 import { book, changeItem, isAccepted, receiptNote, replaceConclusion, save } from './memory';
 import { FileProblem, loadReview, plan, type Review } from './review';
 import { ReviewCard } from './ReviewCard';
@@ -131,21 +131,19 @@ export function ReviewPanel(props: Props) {
   const finished = rows.filter((r) => r.status === 'completed');
   const fileError = plans.find((f) => f.issue)?.issue;
   const problem = failure || fileError;
-  const conflicts = plans.some((f) => f.edits.some((e) => e.conflict && !e.decision.mode));
+  const conflicts = plans.filter((f) => f.edits.some((e) => e.conflict && !ready(e))).length;
   const heading = problem
     ? (titles[problem] ?? '写入暂缓')
-    : conflicts
-      ? '新说法与原文不同'
-      : data.full
-        ? '全文重整预览'
-        : '整理核对';
+    : data.full
+      ? '全文重整预览'
+      : '整理核对';
   const subtitle =
     problem === 'partial'
       ? '已写入的内容会保留。先检查剩余笔记，再继续。'
       : problem
         ? '本次暂缓写入。核对变化后，请再次确认。'
         : conflicts
-          ? '先决定怎么处理，再确认要修改的笔记。'
+          ? '有 ' + conflicts + ' 篇需要核对原文。确认后只写入勾选的笔记。'
           : single
             ? '仅修改本篇。确认后才会写回。'
             : '已存入本机记忆。确认后才会更新所选笔记。';
@@ -258,7 +256,7 @@ export function ReviewPanel(props: Props) {
               className={s.primary}
               onClick={() => void run(write)}
             >
-              {selected.length ? '确认写入 ' + selected.length + ' 篇' : '确认写入'}
+              {'确认写入 ' + selected.length + ' 篇'}
             </button>
           )}
         </>
@@ -340,7 +338,7 @@ export function ReviewPanel(props: Props) {
               }
               onDecide={(id, d) => {
                 setChoices((old) => ({ ...old, [file.id]: { ...old[file.id], [id]: d } }));
-                setSelected([]);
+                setSelected((ids) => ids.filter((id) => id !== file.id));
                 setOrder(undefined);
               }}
               onOrder={(next) => {

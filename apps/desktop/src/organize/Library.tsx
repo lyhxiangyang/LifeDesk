@@ -26,6 +26,25 @@ export const kinds = {
   suggestion: '待采纳',
   adopted: '已采纳建议',
 };
+function firstSentence(text: string) {
+  const first = text.trim().match(/^[^。！？!?\r\n]+[。！？!?]?/)?.[0] || text.trim();
+  const characters = Array.from(first);
+  return characters.length > 48 ? characters.slice(0, 48).join('') + '…' : first;
+}
+
+export function memoryLabel(memory: Memory, item: Conclusion) {
+  if (memory.items.length < 2) return { title: memory.title, body: item.text };
+  const first = firstSentence(item.text);
+  const same = memory.items.filter((i) => firstSentence(i.text) === first);
+  return {
+    title: first + (same.length > 1 ? ' · ' + (same.findIndex((i) => i.id === item.id) + 1) : ''),
+    body: item.text.trim().startsWith(first)
+      ? item.text.trim().slice(first.length).trim()
+      : item.text,
+    source: memory.title,
+  };
+}
+
 interface Entry {
   memory: Memory;
   rows: Receipt[];
@@ -167,6 +186,7 @@ export function Library(props: Props) {
       {shown?.map(({ memory, rows, deleted, item }) => {
         const id = memory.conversationId;
         const selected = reference(memory, item);
+        const label = memoryLabel(memory, item);
         const written = forItem(rows, item).filter((r) => r.status === 'completed');
         const left = pending(item, rows);
         const status = !memory.enabled
@@ -181,14 +201,18 @@ export function Library(props: Props) {
         return (
           <article key={id + item.id} className={s.card}>
             <div className={s.row}>
-              <h3 className={s.fill}>{memory.title}</h3>
+              <h3 className={s.fill}>{label.title}</h3>
               <span className={left ? s.warnTag : s.tag}>{status}</span>
             </div>
             <p className={s.meta}>
-              {memory.direct ? '直接记录' : deleted ? '原对话已删除 · 已保留记忆' : '本机记忆'} ·{' '}
-              {kinds[item.kind]} · 第 {item.version} 版
+              {label.source && !memory.direct && '来自「' + label.source + '」 · '}
+              {memory.direct
+                ? '直接记录'
+                : deleted
+                  ? '原对话已删除 · 已保留记忆'
+                  : '本机记忆'} · {kinds[item.kind]} · 第 {item.version} 版
             </p>
-            <div className={s.copy}>{item.text}</div>
+            {label.body && <div className={s.copy}>{label.body}</div>}
             {written.map((r) => (
               <p key={r.entry.id} className={s.meta}>
                 已写入 {r.entry.path}

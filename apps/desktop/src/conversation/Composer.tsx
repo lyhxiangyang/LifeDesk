@@ -1,8 +1,11 @@
 import { useId, useLayoutEffect, useRef } from 'react';
 import type { Service } from '../assistant';
+import { assistantIssue, useDiscovery } from '../assistant/discovery';
+import { codexEndpoint } from '../assistant/endpoints';
 import { serviceLabel } from '../assistant/labels';
 import { MemoryReferences } from '../organize/MemoryReferences';
-import { outdated, serviceFor } from './context';
+import { chatModel, disabledScope, mayUse, outdated, selectedIds } from './context';
+import { ModelPicker } from './ModelPicker';
 import { scopeLabel, submits } from './presentation';
 import { running } from './session';
 import { Button, Icon, type View } from './ui';
@@ -39,25 +42,44 @@ export function Composer({
   const previous = useRef(current.draft);
   const busy = running(current);
   const stale = outdated(current, host);
-  const service = serviceFor(settings, current, host);
+  const detect = useDiscovery(host.assistant, settings);
+  const model = chatModel(settings, current, host);
+  const { service, active, issue } = model;
   const services = settings?.services ?? [];
-  const destination = service && serviceLabel(service, services);
-  const details = service && serviceLabel(service, services, true);
+  const destination = active && serviceLabel(active, services);
+  const details = active && serviceLabel(active, services, true);
   const namesake = service && destination !== service.name;
   const single = 'note' in host;
-  const local = !single && !service && !!host.vaults.length && (!!settings || settingsFailed);
-  const canRecord = home && !!settings?.services.length;
-  const unavailable = !service && !!settings;
-  const reason = current.scope.vaultId
-    ? '本库未启用模型'
-    : settings?.services.length
-      ? '未选择默认模型'
-      : '尚未配置模型';
-  const canSend = !!service && !!current.draft.trim() && !stale && !preparing && !busy;
+  const disabled = disabledScope(settings, current, host);
+  const missing = !service && !!current.selection;
+  const canChoose = !service && !!services.length && !disabled && !current.scope.vaultId && !single;
+  const unavailable = (!service || !!issue) && !!settings;
+  const checking = service?.endpoint === codexEndpoint && detect.status === 'checking';
+  const describedBy = unavailable && !stale && !checking ? explanation : undefined;
+  const local = !single && ((unavailable && !checking) || settingsFailed) && !!host.vaults.length;
+  const canRecord =
+    home &&
+    !!services.length &&
+    !disabled &&
+    !missing &&
+    !assistantIssue(host.assistant, service) &&
+    (!current.scope.vaultId || !!service);
+  const reason = disabled
+    ? '本库已停用 AI，可在本地继续写作与查找。'
+    : issue ||
+      (missing
+        ? '所选服务已移除或接收方已变化。请重新选择模型，草稿已保留。'
+        : current.scope.vaultId
+          ? '本库未启用模型，暂不能发送或整理。输入保留为本机草稿。'
+          : services.length
+            ? '请在下方选择本次模型，输入已保留。未选择前暂不能发送。整理时可选择服务。'
+            : '尚未配置模型，暂不能发送或整理。本机写作与查找照常可用，输入保留为本机草稿。');
+  const canSend = !!service && !issue && !!current.draft.trim() && !stale && !preparing && !busy;
   const mode = home ? 'record' : 'organize';
   const canOrganize = home
     ? !single && !!current.draft.trim()
     : current.turns.some((t) => t.state === 'complete');
+  const choices = <ModelPicker view={view} model={model} />;
   useLayoutEffect(() => {
     const el = area.current;
     if (!el) return;
@@ -106,15 +128,30 @@ export function Composer({
           <Button onClick={() => void session.refreshSettings()}>重试</Button>
         </div>
       ) : (
-        unavailable && (
-          <div className={s.info} role="status">
-            <span id={explanation}>
-              {reason}，
-              {canRecord
-                ? '暂不能发送。整理时可选择服务。'
-                : '暂不能发送或整理。输入保留为本机草稿。'}
-            </span>
-            <Button onClick={() => host.openSettings('services')}>前往设置</Button>
+        unavailable &&
+        !checking && (
+          <div
+            className={model.invalidLevel ? s.alert : s.info}
+            role={model.invalidLevel ? 'alert' : 'status'}
+          >
+            <span id={explanation}>{reason}</span>
+            {issue && service?.endpoint === codexEndpoint && !model.stale && (
+              <Button onClick={() => void detect.check()}>重新检测</Button>
+            )}
+            {model.stale && (
+              <Button onClick={() => session.resetModel(id)}>恢复跟随服务设置</Button>
+            )}
+            {!canChoose && (
+              <Button
+                onClick={() =>
+                  host.openSettings(
+                    disabled || (current.scope.vaultId && !service) ? 'scope' : 'services',
+                  )
+                }
+              >
+                前往设置
+              </Button>
+            )}
           </div>
         )
       )}
@@ -132,6 +169,13 @@ export function Composer({
           <div className={s.references} inert={busy}>
             <MemoryReferences
               api={host.api}
+              assistant={host.assistant}
+              recipientId={service?.recipientId ?? null}
+              vaultIds={
+                settings && service
+                  ? selectedIds(current, host).filter((v) => mayUse(settings, service, v))
+                  : []
+              }
               references={current.references}
               onChange={(next) => session.references(id, next)}
             />
@@ -143,7 +187,7 @@ export function Composer({
           className={s.input}
           value={current.draft}
           aria-label={home ? '对话输入' : '继续追问'}
-          aria-describedby={unavailable && !stale ? explanation : undefined}
+          aria-describedby={describedBy}
           spellCheck={false}
           placeholder={
             local && home
@@ -176,7 +220,8 @@ export function Composer({
             }
           }}
         />
-        <div className={s.tools}>
+        <div className={s.tools} data-stacked={view.stacked}>
+          {view.stacked && <div className={s.pickers}>{choices}</div>}
           {single ? (
             <span className={s.locked}>仅限本篇</span>
           ) : (
@@ -204,15 +249,7 @@ export function Composer({
               </Button>
             </>
           )}
-          {compact && !single && service && !namesake && (
-            <Button
-              className={s.model}
-              title={details ?? undefined}
-              onClick={() => host.openSettings('services')}
-            >
-              <span className={s.ellipsis}>{destination}</span>
-            </Button>
-          )}
+          {!view.stacked && choices}
           {!home && !compact && service && <small className={s.sendHint}>发送仅存对话</small>}
           {local && !busy && (
             <Button
@@ -228,8 +265,8 @@ export function Composer({
           )}
           {canOrganize && !busy && (!local || canRecord) && (
             <Button
-              disabled={stale || preparing || !settings?.services.length || (!home && !service)}
-              aria-describedby={unavailable && !canRecord && !stale ? explanation : undefined}
+              disabled={stale || preparing || (home ? !canRecord : unavailable || !service)}
+              aria-describedby={canRecord ? undefined : describedBy}
               className={s.organize}
               title={home ? '直接整理这条输入' : '仅整理已发送的对话，保留当前草稿'}
               onClick={() => {
@@ -252,7 +289,7 @@ export function Composer({
           ) : (
             <Button
               aria-label="发送"
-              aria-describedby={unavailable && !stale ? explanation : undefined}
+              aria-describedby={describedBy}
               className={s.send}
               title={
                 details ? '发送给 ' + details + '，Shift + Enter 换行' : '发送，Shift + Enter 换行'

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type { DesktopApi } from '../bridge';
-import { upcoming } from './calendar';
-import { useSchedule } from './hooks';
+import { useRecent, useSchedule } from './hooks';
 import { Bar, Check, Feedback } from './Common';
 import down from './icons/down.svg';
 import styles from './schedule.module.css';
@@ -14,14 +13,12 @@ export interface HomeScheduleProps {
 
 export function HomeSchedule({ api, active, goSchedule }: HomeScheduleProps) {
   const agenda = useSchedule(api, active);
-  const { today, index } = agenda;
+  const { index } = agenda;
   const [collapsed, collapse] = useState(false);
   const [expanded, expand] = useState(false);
-  const groups = upcoming(index?.leaves ?? [], today);
-  const plans = groups.flatMap((group) => group.plans);
-  const ordered = [...plans.filter((p) => !p.completedAt), ...plans.filter((p) => p.completedAt)];
+  const { groups, pin, ordered: plans } = useRecent(agenda, index?.leaves ?? []);
   const showDetails = expanded && plans.length > 2;
-  const first = ordered.find((plan) => plan.projectId);
+  const first = plans.find((plan) => plan.projectId);
   const project = first?.projectId ? index?.projects.get(first.projectId) : index?.data.projects[0];
   const stats = project && index?.progress.get(project.id);
   const count = stats?.total ? stats.done + '/' + stats.total : '暂无计划';
@@ -84,9 +81,9 @@ export function HomeSchedule({ api, active, goSchedule }: HomeScheduleProps) {
               </button>
             ) : (
               !showDetails &&
-              ordered
+              plans
                 .slice(0, 2)
-                .map((plan) => <Check key={plan.id} {...{ agenda, plan }} recent summary />)
+                .map((plan) => <Check key={plan.id} {...{ agenda, plan, pin }} summary />)
             )}
           </div>
         )}
@@ -97,7 +94,7 @@ export function HomeSchedule({ api, active, goSchedule }: HomeScheduleProps) {
             <div key={group.title}>
               <strong>{group.title}</strong>
               {group.plans.map((plan) => (
-                <Check key={plan.id} {...{ agenda, plan }} recent summary />
+                <Check key={plan.id} {...{ agenda, plan, pin }} summary />
               ))}
             </div>
           ))}

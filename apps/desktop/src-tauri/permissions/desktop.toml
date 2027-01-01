@@ -4,6 +4,7 @@ description = "Open a native picker or operate on registered local IDs from the 
 commands.allow = [
   "desktop", "choose_vault", "backup_state", "paste_image", "search_notes", "cancel_search",
   "operations", "run_import", "cancel_import",
-  "assistant_settings", "assistant_save_service", "assistant_remove_service", "assistant_set_routing",
+  "assistant_discover", "assistant_codex_limits", "assistant_settings", "assistant_save_service",
+  "assistant_remove_service", "assistant_set_routing",
   "assistant_usage", "assistant_test", "assistant_send", "assistant_cancel",
 ]

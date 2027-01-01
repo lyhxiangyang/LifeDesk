@@ -2,10 +2,11 @@ import { useState } from 'react';
 import { resolveService } from '../assistant';
 import { serviceLabel } from '../assistant/labels';
 import { deferred } from '../deferred';
-import { selectedIds, serviceFor } from './context';
+import { chatModel, selectedIds } from './context';
 import { history } from './presentation';
 import { ThreadButton } from './Navigation';
 import { LocalNote } from './LocalNote';
+import { ModelMenu } from './ModelPicker';
 import { running } from './session';
 import { titleOf, type Thread } from './types';
 import { Button, Dialog, Icon, type Overlay, type View } from './ui';
@@ -24,7 +25,7 @@ function ScopePicker({ view }: { view: View }) {
     session,
   } = view;
   const [ids, setIds] = useState(() => selectedIds(current, host));
-  const service = serviceFor(settings, current, host);
+  const { active: service } = chatModel(settings, current, host);
   const services = settings?.services ?? [];
   return (
     <>
@@ -55,7 +56,7 @@ function ScopePicker({ view }: { view: View }) {
                 {!target
                   ? '仅本机'
                   : target.id === service?.id && target.recipientId === service.recipientId
-                    ? serviceLabel(target, services, true)
+                    ? serviceLabel(service, services, true)
                     : '仅本机 · 可向 ' + serviceLabel(target, services, true) + ' 追加'}
               </small>
             </label>
@@ -189,6 +190,10 @@ export function Popover({ view, overlay }: { view: View; overlay: NonNullable<Ov
     if (!deleting) show(null);
   };
   if (overlay === 'local') return <LocalNote view={view} />;
+  if (typeof overlay === 'object' && 'model' in overlay)
+    return <ModelMenu view={view} anchor={overlay.model} />;
+  if (typeof overlay === 'object' && 'effort' in overlay)
+    return <ModelMenu view={view} anchor={overlay.effort} effort />;
   const label =
     overlay === 'scope'
       ? '检索范围'

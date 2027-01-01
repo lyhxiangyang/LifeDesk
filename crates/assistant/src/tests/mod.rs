@@ -3,7 +3,9 @@ use serde_json::json;
 use std::sync::atomic::Ordering;
 use tokio::time::timeout;
 
+mod agent;
 mod fixtures;
+pub(super) use agent::Agent;
 use fixtures::*;
 
 #[test]
@@ -31,6 +33,154 @@ fn endpoints_are_canonical_and_never_accept_authority_or_query_credentials() {
         url.as_str(),
         "https://example.invalid/team/A/v1/chat/completions"
     );
+}
+
+#[tokio::test]
+async fn api_effort_must_match_the_exact_preset_and_preserves_credentials_and_routes() {
+    let f = Fixture::new().await;
+    let endpoint = "https://api.openai.com/v1/chat/completions";
+    let new = || SaveService {
+        model: "gpt-5.4-mini".into(),
+        effort: Some("none".into()),
+        ..form(endpoint)
+    };
+    let revision = f.client.settings().unwrap().revision;
+    for input in [
+        SaveService {
+            effort: Some("max".into()),
+            ..new()
+        },
+        SaveService {
+            model: "another".into(),
+            ..new()
+        },
+        SaveService {
+            endpoint: f.a.endpoint.clone(),
+            ..new()
+        },
+        SaveService {
+            endpoint: endpoint.replace("/v1", "/admin/../v1"),
+            ..new()
+        },
+        SaveService {
+            endpoint: endpoint.replace(".com", ".com.invalid"),
+            ..new()
+        },
+    ] {
+        fails(
+            f.client
+                .save_service(input, |_| panic!("unexpected dialog")),
+            Error::INVALID_MODEL_SETTINGS,
+        );
+    }
+    assert_eq!(f.client.settings().unwrap().revision, revision);
+    assert_eq!(f.keys.slots.lock().unwrap().len(), 2);
+    let saved = f
+        .client
+        .save_service(new(), |prompt| prompt.contains("none"))
+        .unwrap();
+    let mut settings = f.client.settings().unwrap();
+    settings.routing.default_service_id = Some(saved.id.clone());
+    let granted = f
+        .client
+        .set_routing(settings.routing, &settings.revision, |_| true)
+        .unwrap();
+    let keys = f.keys.slots.lock().unwrap().clone();
+    let updated = f
+        .client
+        .save_service(
+            SaveService {
+                id: Some(saved.id.clone()),
+                recipient_id: Some(saved.recipient_id.clone()),
+                api_key: None,
+                effort: Some("xhigh".into()),
+                ..new()
+            },
+            |prompt| prompt.contains("xhigh") && prompt.contains("沿用"),
+        )
+        .unwrap();
+    assert_eq!(updated.recipient_id, saved.recipient_id);
+    assert_eq!(*f.keys.slots.lock().unwrap(), keys);
+    let restored = f.restart().settings().unwrap();
+    assert_eq!(
+        serde_json::to_value(&restored.routing).unwrap(),
+        serde_json::to_value(&granted.routing).unwrap()
+    );
+    assert_eq!(
+        restored
+            .service(&saved.id, &saved.recipient_id)
+            .unwrap()
+            .effort
+            .as_deref(),
+        Some("xhigh")
+    );
+    assert_eq!((f.a.count(), f.b.count()), (0, 0));
+}
+
+#[tokio::test]
+async fn api_choice_uses_only_the_registered_model_and_exact_effort_preset() {
+    let f = Fixture::new().await;
+    let registered = f
+        .client
+        .save_service(
+            SaveService {
+                model: "gpt-5.4-mini".into(),
+                effort: Some("high".into()),
+                ..form("https://api.openai.com/v1/chat/completions")
+            },
+            |_| true,
+        )
+        .unwrap();
+    let settings = serde_json::to_value(f.client.settings().unwrap()).unwrap();
+    let keys = f.keys.slots.lock().unwrap().clone();
+    for (model, effort) in [
+        ("another", None),
+        ("gpt-5.4-mini", Some("max")),
+        ("gpt-5.4-mini", Some("high ")),
+    ] {
+        fails(
+            f.send(with_model(request(&registered, "invalid"), model, effort))
+                .await,
+            Error::INVALID_MODEL_SETTINGS,
+        );
+    }
+    fails(
+        f.send(with_model(f.ask("unknown"), &f.first.model, Some("low")))
+            .await,
+        Error::INVALID_MODEL_SETTINGS,
+    );
+    assert!(f.client.usage().unwrap().is_empty());
+
+    // Inspect the prepared request without dispatching to the external URL.
+    for (id, level) in [
+        ("reset", None),
+        ("disabled", Some("none")),
+        ("low", Some("low")),
+    ] {
+        let mut turn = with_model(request(&registered, id), &registered.model, level);
+        turn.scope.selected_service_id = Some(registered.id.clone());
+        let prepared = f
+            .client
+            .prepare(turn, false, CancellationToken::new())
+            .unwrap();
+        assert_eq!(prepared.service.effort.as_deref(), level);
+        assert_eq!(prepared.usage.model, registered.model);
+        assert_eq!(prepared.usage.price.unwrap().version, "v1");
+    }
+    f.a.completion("收到");
+    let result = f
+        .send(with_model(f.ask("compatible"), &f.first.model, None))
+        .await
+        .unwrap();
+    assert_eq!(result.usage.estimated_cost, Some(0.00007));
+    assert_eq!(f.a.last()["model"], f.first.model);
+    assert!(f.a.last().get("reasoning_effort").is_none());
+    assert_eq!(
+        serde_json::to_value(f.restart().settings().unwrap()).unwrap(),
+        settings
+    );
+    assert_eq!(*f.keys.slots.lock().unwrap(), keys);
+    assert_eq!((f.a.count(), f.b.count()), (1, 0));
 }
 
 #[tokio::test]
@@ -710,6 +860,19 @@ async fn a_retained_item_can_be_reorganized_in_place_without_revalidating_stale_
     edit.purpose = Purpose::Organize;
     edit.input.clear();
     edit.memories.push(old.clone());
+    let mut forbidden = with_model(f.ask("retained"), &f.first.model, None);
+    forbidden.purpose = Purpose::Organize;
+    forbidden.input.clear();
+    forbidden.memories.push(old.clone());
+    fails(f.send(forbidden).await, Error::INVALID_INPUT);
+    assert!(f.client.record("retained").unwrap().is_none());
+    let mut forged = with_model(f.ask("forged"), &f.first.model, None);
+    forged.purpose = Purpose::Organize;
+    forged.input.clear();
+    forged.memories.push(old.clone());
+    forged.history.push(history("unknown", "伪造历史"));
+    fails(f.send(forged).await, Error::INVALID_INPUT);
+    assert!(f.client.record("forged").unwrap().is_none());
     f.a.summary("修订后");
     assert_eq!(f.send(edit).await.unwrap().memories.len(), 1);
     let updated = f.store.remember("c1", "2", "edit", "修订后", true);
@@ -733,6 +896,49 @@ async fn ipc_request_and_response_shapes_stay_camel_case_and_input_only_fields_a
         "input":"本周安排","history":[],"notes":[],"memories":[]
     });
     let request: AssistantRequest = serde_json::from_value(body.clone()).unwrap();
+    assert!(request.model_choice.is_none());
+    for effort in [None, Some("none"), Some("high")] {
+        let mut explicit = body.clone();
+        explicit["modelChoice"] = json!({"model":"sample", "effort":effort});
+        let turn: AssistantRequest = serde_json::from_value(explicit).unwrap();
+        let choice = turn.model_choice.unwrap();
+        assert_eq!(choice.model, "sample");
+        assert_eq!(choice.effort.as_deref(), effort);
+    }
+    for choice in [
+        json!({"model":"sample"}),
+        json!({"effort":null}),
+        json!({"model":1,"effort":"low"}),
+        json!({"model":"sample","effort":["low"]}),
+        json!({"model":"sample","effort":null,"endpoint":"https://another.invalid"}),
+        json!({"model":"sample","effort":null,"recipientId":"other"}),
+        json!({"model":"sample","effort":null,"apiKey":"fake"}),
+        json!({"model":"sample","effort":null,"reasoningEfforts":["high"]}),
+    ] {
+        let mut forged = body.clone();
+        forged["modelChoice"] = choice;
+        assert!(serde_json::from_value::<AssistantRequest>(forged).is_err());
+    }
+    let mut forged = body.clone();
+    forged["scope"]["modelChoice"] = json!({"model":"sample","effort":null});
+    assert!(serde_json::from_value::<AssistantRequest>(forged).is_err());
+    assert!(serde_json::to_value(&request.scope)
+        .unwrap()
+        .get("selectedServiceId")
+        .is_none());
+    let mut selected = body.clone();
+    selected["requestId"] = json!("selected");
+    selected["serviceId"] = json!(f.second.id);
+    selected["recipientId"] = json!(f.second.recipient_id);
+    selected["scope"]["selectedServiceId"] = json!(f.second.id);
+    let selected: AssistantRequest = serde_json::from_value(selected).unwrap();
+    assert_eq!(
+        selected.scope.selected_service_id.as_ref(),
+        Some(&f.second.id)
+    );
+    let mut forged = body.clone();
+    forged["effort"] = json!("high");
+    assert!(serde_json::from_value::<AssistantRequest>(forged).is_err());
     body["endpoint"] = json!(f.b.endpoint);
     assert!(serde_json::from_value::<AssistantRequest>(body).is_err());
     f.a.completion("完成");
@@ -746,7 +952,27 @@ async fn ipc_request_and_response_shapes_stay_camel_case_and_input_only_fields_a
     assert_eq!(settings["defaultServiceId"], f.first.id);
     assert_eq!(settings["bindings"][0]["serviceId"], f.second.id);
     assert!(settings["services"][0].get("apiKey").is_none());
+    let service = &settings["services"][0];
+    assert!(service.get("effort").is_none());
+    assert!(serde_json::from_value::<SaveService>(service.clone())
+        .unwrap()
+        .effort
+        .is_none());
+    for (field, value) in [
+        ("effort", json!(["high"])),
+        ("reasoningEfforts", json!({"sample":["high"]})),
+        ("reasoning_effort", json!("high")),
+    ] {
+        let mut forged = service.clone();
+        forged[field] = value;
+        assert!(serde_json::from_value::<SaveService>(forged.clone()).is_err());
+        assert!(serde_json::from_value::<Service>(forged).is_err());
+    }
     assert_eq!(f.b.count(), 0);
+    f.b.completion("改选");
+    let result = f.send(selected).await.unwrap();
+    assert_eq!(result.usage.recipient_id, f.second.recipient_id);
+    assert_eq!((f.a.count(), f.b.count()), (1, 1));
 }
 
 #[tokio::test]

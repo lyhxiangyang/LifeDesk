@@ -53,6 +53,7 @@ export function makeProject(): Project {
 
 interface EditorProps {
   entry: EditorEntry;
+  deleteOnly?: boolean;
   agenda: Agenda;
   index: ScheduleIndex;
   active: boolean;
@@ -105,12 +106,20 @@ function DateFields({
   );
 }
 
-export function Editor({ entry, agenda, index, active, saved, close }: EditorProps) {
+export function Editor({
+  entry,
+  deleteOnly = false,
+  agenda,
+  index,
+  active,
+  saved,
+  close,
+}: EditorProps) {
   const { store, saving } = agenda;
   const [base, setBase] = useState<ScheduleData>(index.data);
   const [value, setValue] = useState(entry);
   const [message, setMessage] = useState('');
-  const [deleting, confirmDelete] = useState(false);
+  const [deleting, confirmDelete] = useState(deleteOnly);
   const dialog = useRef<HTMLDialogElement>(null);
   const heading = useId();
   const plan = 'projectId' in value ? value : null;
@@ -141,7 +150,7 @@ export function Editor({ entry, agenda, index, active, saved, close }: EditorPro
 
   function cancel() {
     if (saving) return;
-    if (deleting) confirmDelete(false);
+    if (deleting && !deleteOnly) confirmDelete(false);
     else close();
   }
   async function reopen() {
@@ -304,7 +313,7 @@ export function Editor({ entry, agenda, index, active, saved, close }: EditorPro
             </button>
           )}
           <button data-cancel="" type="button" onClick={cancel} disabled={saving}>
-            {deleting ? '返回' : '取消'}
+            {deleting && !deleteOnly ? '返回' : '取消'}
           </button>
           <button
             type="submit"

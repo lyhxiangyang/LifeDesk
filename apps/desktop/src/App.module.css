@@ -588,194 +588,234 @@ body {
   line-height: 18px;
 }
 .settings {
+  --shell-text: #1f2321;
+  --shell-secondary: #4d5451;
+  --shell-muted: #626864;
+  --shell-line: #eae8e1;
+  --shell-radius: 8px;
+  color: var(--shell-text);
+  font-family: system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
   height: 100%;
   display: grid;
-  grid-template-rows: 44px minmax(0, 1fr) 24px;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
-.app[data-mac='true'] .settings {
-  grid-template-rows: 50px minmax(0, 1fr) 24px;
-}
-.toolbar,
-.brand,
-.switcher,
-.status {
+.toolbar {
+  position: relative;
+  z-index: 2;
   display: flex;
   align-items: center;
-}
-.toolbar,
-.status {
-  background: var(--shell-frame);
-}
-.toolbar {
-  border-bottom: 1px solid var(--shell-line);
-  gap: 10px;
-  padding: 0 14px;
-  font-size: 13px;
-  color: var(--shell-secondary);
-}
-.app[data-mac='true'] .toolbar {
+  height: 56px;
   gap: 12px;
-  padding: 0 16px;
+  padding: 0 20px 0 24px;
+  border-bottom: 1px solid var(--shell-line);
+  background: white;
 }
-.brand {
-  gap: 7px;
-  padding-left: 72px;
-  margin-right: 12px;
-}
-.brand strong {
-  font:
-    600 13px/19px Inter,
-    system-ui,
-    sans-serif;
-  color: var(--shell-text);
-}
-.brand span {
-  font-size: 12px;
-  padding-left: 7px;
-  line-height: 13px;
-  border-left: 1px solid #bfc7c1;
-}
-.switcher {
-  gap: 4px;
+.settingsTitle {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
   margin-right: auto;
 }
-.app[data-mac='true'] .switcher {
-  background: #dee4e0;
-  height: 32px;
-  border-radius: 8px;
-  padding: 3px;
-  margin-inline: auto;
-  gap: 1px;
+.settingsTitle strong {
+  font-size: 18px;
+  font-weight: 600;
 }
-.app .toolbar .switcher button {
-  background: transparent;
+.app .toolbar .mobile,
+.app .leaveSettings img:last-child {
+  display: none;
+}
+.app .toolbar .leaveSettings {
   border: 0;
-  padding: 0 15px;
-  min-height: 26px;
-  font-weight: 400;
-}
-.app .toolbar > button:not(.icon) {
-  padding: 0;
-  min-height: 30px;
-  min-width: 30px;
-}
-.app .toolbar button.searchBar {
-  width: 232px;
-  gap: 8px;
-  padding: 0 9px;
-  font-size: 12px;
-  color: var(--shell-muted);
-  background: #f9fbf9;
-  font-weight: 400;
-}
-.searchBar span {
-  flex: 1;
-  text-align: left;
-}
-.app .toolbar button.new {
-  border-color: #9cc1bc;
-  gap: 5px;
-  padding: 0 10px;
-  color: var(--shell-accent);
-  min-height: 31px;
-}
-.toolbar kbd {
-  font:
-    400 11px/16px Inter,
-    system-ui,
-    sans-serif;
+  background: transparent;
   color: var(--shell-secondary);
 }
-.new kbd {
+.settingsSearch {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 240px;
+  height: 32px;
+  padding: 0 8px 0 10px;
+  background: #f5f4f0;
+  border-radius: var(--shell-radius);
+}
+.settingsSearch:focus-within {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: 1px;
+}
+.app .toolbar .settingsSearch input {
+  flex: 1;
+  appearance: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  min-height: 0;
+  height: 100%;
+  background: transparent;
+  outline: none;
+  font-size: 13.5px;
+}
+.settingsSearch input::-webkit-search-cancel-button {
+  display: none;
+}
+.settingsSearch input::placeholder,
+.settingsSearch kbd {
   color: var(--shell-muted);
+  opacity: 1;
+}
+.settingsSearch kbd {
+  font:
+    12px/18px system-ui,
+    sans-serif;
+}
+.app .toolbar .clearSearch {
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  color: var(--shell-accent);
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 2px;
+}
+.matches {
+  position: absolute;
+  inset: calc(100% + 6px) 0 auto;
+  background: white;
+  border: 1px solid #e5e3dc;
+  border-radius: 10px;
+  box-shadow: 0 6px 20px #14181c14;
+  padding: 4px;
+  max-height: min(360px, calc(100vh - 120px));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.matches[role='status'] {
+  padding: 12px;
+  color: var(--shell-secondary);
+  font-size: 13px;
 }
 .panes {
   display: flex;
   overflow: hidden;
 }
 .sidebar {
-  background: #f6f7f4;
+  background: #f7f6f2;
   border-right: 1px solid var(--shell-line);
   display: flex;
   flex-direction: column;
-  width: 252px;
+  gap: 4px;
+  width: 220px;
   flex: none;
   overflow: auto;
-  padding: 28px 16px 20px;
+  padding: 16px 12px;
 }
-.app .sidebar h2 {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 34px;
-  padding: 0 10px;
-  margin-bottom: 17px;
-  font-size: 18px;
-  line-height: 27px;
-}
-.app .sidebar button {
+.app :is(.sidebar, .matches) button {
+  flex: none;
   width: 100%;
-  min-height: 41px;
+  min-height: 36px;
   border: 0;
   gap: 10px;
   justify-content: start;
   background: transparent;
   padding: 0 12px;
-  font-size: 13.4px;
+  font-size: 13.5px;
   font-weight: 400;
   color: var(--shell-secondary);
 }
-.app .sidebar button[aria-current] {
+.app .sidebar button[aria-current],
+.app .matches button[aria-selected='true'] {
   background: var(--shell-tint);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--shell-accent);
 }
-.app .sidebar button.back {
-  min-height: 38px;
-  padding: 0 2px;
-  gap: 6px;
-  margin-top: auto;
-  font-weight: 500;
-  font-size: 13px;
-}
-.settings[data-compact='true'] .sidebar {
-  width: 72px;
-}
-.settings[data-compact='true'] .sidebar :is(h2, span) {
-  display: none;
-}
-.app .settings[data-compact='true'] .sidebar button {
-  padding: 0;
-  justify-content: center;
-}
 .content {
-  padding: 36px 60px 30px;
+  padding: 28px 32px 40px;
   flex: 1;
   min-width: 0;
   overflow: auto;
+  scroll-padding-block: 12px 24px;
 }
-.content > .heading:first-child {
-  height: 42px;
+.settingsPanel {
+  position: relative;
+  max-width: 760px;
+  min-height: 100%;
+  margin-inline: auto;
+}
+.app .settingsPanel > h1 {
+  font:
+    600 20px/28px system-ui,
+    'PingFang SC',
+    'Microsoft YaHei',
+    sans-serif;
   margin-bottom: 20px;
 }
-.app .content .intro {
-  font-size: 14.4px;
-  line-height: 25px;
-  padding-bottom: 11px;
-  border-bottom: 1px solid var(--shell-line);
+.app .settings :is(select, input:where(:not([type='checkbox'], [type='radio'], [type='search']))) {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  height: 36px;
+  min-height: 36px;
+  background: white;
+  border: 1px solid #dcdad2;
+  border-radius: var(--shell-radius);
+  padding: 0 12px;
+  color: var(--shell-text);
+  font-size: 13.5px;
+  line-height: 20px;
+}
+.app .settings select {
+  -webkit-appearance: none;
+  appearance: none;
+  padding-right: 32px;
+  background: white
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2 4 4 4 4-4' stroke='%234d5451' stroke-width='1.3' stroke-linecap='round' stroke-linejoin='round' fill='none'/%3E%3C/svg%3E")
+    no-repeat right 10px center;
+  text-overflow: ellipsis;
+}
+.app .settings :is(input:not([type='search']), select):focus {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: 1px;
+}
+.settingsPanel :is(label, fieldset, form) {
+  min-width: 0;
+}
+.app .settingsPanel > .actions button,
+.app .settingsPanel .row button {
+  min-height: 36px;
+}
+.app .settingsPanel > .actions + p {
+  margin-top: 12px;
+}
+.app .settings [data-provider]:focus-visible {
+  outline: 2px solid var(--shell-accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+.settingsList,
+.settingsPanel .group {
+  border: 1px solid #e5e3dc;
+  border-radius: 10px;
+  padding-inline: 16px;
 }
 .app .content .option {
   width: 100%;
-  min-height: 82px;
-  padding: 10px 0;
-  border: none;
-  border-bottom: 1px solid var(--shell-line);
+  min-height: 72px;
+  padding: 12px 0;
+  border: 0;
   border-radius: 0;
   font-size: 12.5px;
   font-weight: 400;
-  gap: 13px;
+  gap: 12px;
   text-align: left;
+}
+.settingsList .row + .row,
+.app .content .option + .option {
+  border-top: 1px solid #f0efea;
+}
+.app .content .option:focus-visible {
+  outline-offset: -2px;
 }
 .flex {
   flex: 1;
@@ -799,16 +839,13 @@ body {
   overflow-wrap: anywhere;
   max-width: 32%;
 }
-.group {
-  padding: 20px 0 25px;
-  border-bottom: 1px solid var(--shell-line);
+.settingsPanel .group {
+  padding-block: 16px;
+  margin-top: 16px;
 }
-.group:first-child,
-.heading + .group {
-  padding-top: 0;
-}
-.group:last-child {
-  border: 0;
+.settingsPanel > h1 + .group,
+.settingsPanel .group:first-child {
+  margin-top: 0;
 }
 .app .group blockquote {
   border-left: 2.5px solid #bfc7c1;
@@ -825,52 +862,19 @@ body {
 }
 .group .actions,
 .group .summary,
-.group .heading,
-.content > .link + .heading {
+.group :not(:first-child).heading {
   margin-top: 14px;
 }
 .row {
   min-height: 55px;
   padding: 6px 0;
 }
-.row select {
-  max-width: min(45%, 340px) !important;
-}
-.app .row button,
-.app .row select {
-  border-color: #dce1dd;
+.app .row button {
+  border-color: #dcdad2;
   padding: 0 12px;
-  font-size: 13px;
 }
 .row .flex {
   min-width: 120px;
-}
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  max-width: 800px;
-}
-.form fieldset {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-  border: 0;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-}
-.full {
-  grid-column: 1/-1;
-}
-.app .form .check {
-  flex-direction: row;
-  align-items: center;
-}
-.app .form .check input {
-  margin: 0;
-  accent-color: var(--shell-accent);
-  min-height: 0;
 }
 .app .notice {
   margin-bottom: 12px;
@@ -917,32 +921,6 @@ body {
   background: white;
   user-select: text;
 }
-.status {
-  border-top: 1px solid var(--shell-line);
-  padding: 0 15px;
-  gap: 6px;
-  color: var(--shell-secondary);
-  font-size: 11px;
-  line-height: 16px;
-  white-space: nowrap;
-}
-.status span:first-of-type {
-  margin-left: 10px;
-}
-.status span:nth-last-of-type(2) {
-  margin-left: auto;
-}
-.status span:last-of-type {
-  margin-left: 12px;
-  font-family: 'IBM Plex Mono', 'Cascadia Code', monospace;
-}
-.app .status button.link {
-  min-height: 20px;
-  font-size: 11px;
-}
-.app .settings .mobile {
-  display: none;
-}
 @media (hover: hover) {
   .app :is(.overlay, .screen, .banner) button:enabled:hover,
   .app .palette .heading select:enabled:hover {
@@ -955,101 +933,68 @@ body {
     color: white;
   }
 }
-@media (max-width: 1040px) {
-  .brand {
-    padding: 0;
-    margin: 0;
-  }
-  .sidebar {
-    width: 204px;
-  }
-  .content {
-    padding: 28px 32px;
-  }
-  .app .toolbar button.searchBar {
-    width: 170px;
-  }
-}
 @media (max-width: 839px) {
-  .app .settings .mobile {
-    display: block;
-    max-width: 50%;
-  }
   .sidebar,
-  .brand,
-  .app .toolbar > button.icon,
-  .toolbar kbd,
-  .toolbar .searchBar span {
+  .settingsTitle,
+  .app .leaveSettings img:first-child,
+  .leaveSettings span {
     display: none;
   }
-  .app .toolbar button.searchBar {
-    width: 30px;
+  .toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 32px;
+    gap: 8px;
+    height: auto;
+    padding: 10px 20px;
+  }
+  .app .toolbar .mobile,
+  .app .toolbar .leaveSettings img:last-child {
+    display: block;
+  }
+  .app .toolbar .leaveSettings {
+    grid-column: 2;
+    grid-row: 1;
+    width: 32px;
+    height: 32px;
     padding: 0;
   }
-  .app[data-mac='true'] .switcher {
-    margin-left: 0;
+  .settingsSearch {
+    grid-column: 1 / -1;
+    height: 34px;
+    width: 100%;
   }
   .content {
-    padding: 18px 20px;
-  }
-  .app .content .option {
-    gap: 9px;
-  }
-  .app .settings .heading h1 {
-    font-size: 21px;
+    padding: 20px 20px 32px;
   }
 }
 @media (max-width: 560px) {
-  .app .toolbar,
-  .app[data-mac='true'] .toolbar {
-    gap: 8px;
-    padding: 0 10px;
-  }
-  .app .toolbar .switcher button {
-    padding: 0 7px;
-  }
-  .app .toolbar button.new {
-    padding: 0;
-  }
-  .new span,
-  .status span:last-of-type {
-    display: none;
-  }
-  .status {
-    padding: 0 8px;
+  .toolbar {
+    padding-inline: 16px;
   }
   .content {
-    padding: 12px 15px 24px;
+    padding: 16px 16px 24px;
   }
-  .app .content .heading:first-child {
-    margin-bottom: 14px;
-  }
-  .app .content .heading:first-child h1 {
-    display: none;
-  }
-  .app .settings .heading .mobile {
-    margin-right: auto;
-    max-width: calc(100% - 45px);
-    font-weight: 600;
-    font-size: 15px;
+  /* The category picker already shows the heading on small screens. */
+  .app .settingsPanel > h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    margin: 0;
   }
   .app .content .option {
-    gap: 7px;
+    gap: 8px;
   }
   .option > span:nth-last-child(2) {
     display: none;
   }
-  .form fieldset {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .row {
     gap: 8px;
   }
-  .row .flex {
+  .group .row .flex {
     min-width: 100%;
-  }
-  .app .row select {
-    max-width: 100% !important;
   }
   .palette,
   .dialog {

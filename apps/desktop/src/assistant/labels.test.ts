@@ -1,6 +1,8 @@
-import { createElement } from 'react';
+// @vitest-environment jsdom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { expect, test } from 'vitest';
+import { expect, test, vi } from 'vitest';
 import type { AssistantApi, Service } from './index';
 import { appendServiceLabel, serviceDetails, serviceLabel } from './labels';
 import { ModelSettings } from '../shell/ModelSettings';
@@ -20,6 +22,18 @@ function service(id: string, fields: Partial<Service> = {}): Service {
 }
 
 const first = service('config-01');
+test('names only the reserved assistant and presents its default without exposing the URI', () => {
+  const local = service('second', { endpoint: 'assistant://codex', model: 'default' });
+  const invalid = { ...local, endpoint: 'assistant://codex/other' };
+  expect(serviceLabel(local, [first, local], true)).toBe(
+    '笔记助手 · 账户 小组甲 · 模型 助手默认 · 本机 Codex（联网）',
+  );
+  expect(serviceLabel(invalid, [], true)).toContain('地址不可用');
+  expect(serviceLabel(first, [first, { ...local, model: first.model }])).toContain(
+    'example.invalid',
+  );
+});
+
 test('keeps a unique short name but shows the complete destination for confirmation', () => {
   const all = Object.freeze([first, service('other', { name: '会议记录' })]);
   expect(serviceLabel(first, all)).toBe(first.name);
@@ -144,25 +158,36 @@ test('splits the complete destination without parsing user labels or exposing pr
   }
 });
 
-test('global and vault selectors use the same labels as settings cards and accessible actions', () => {
+test('global and vault selectors use the same labels as settings cards and accessible actions', async () => {
   const services = [
     first,
     service('config-11'),
     service('config-22', { endpoint: 'https://example.invalid/v2' }),
   ];
   const render = (scope: boolean) =>
-    renderToStaticMarkup(
-      createElement(ModelSettings, {
-        assistant: {} as AssistantApi,
-        settings: { revision: 'one', services, defaultServiceId: first.id, bindings: [] },
-        vaults: [{ id: 'v', name: '样本', root: '' }],
-        scope,
-        select() {},
-        reload() {},
-      }),
-    );
-  const page = render(false);
-  const vaults = render(true);
+    createElement(ModelSettings, {
+      assistant: { discover: async () => [] } as unknown as AssistantApi,
+      settings: { revision: 'one', services, defaultServiceId: first.id, bindings: [] },
+      vaults: [{ id: 'v', name: '样本', root: '' }],
+      scope,
+      select() {},
+      reload() {},
+    });
+  const vaults = renderToStaticMarkup(render(true));
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let page: string;
+  try {
+    await act(async () => root.render(render(false)));
+    const toggle = container.querySelector<HTMLButtonElement>('[data-provider="api"]')!;
+    await act(async () => toggle.click());
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    page = container.innerHTML;
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
   for (const item of services) {
     const label = serviceLabel(item, services);
     const full = serviceLabel(item, services, true);

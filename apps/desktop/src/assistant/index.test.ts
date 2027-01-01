@@ -77,6 +77,8 @@ describe('assistant commands', () => {
     invoke.mockClear();
     const edit = { ...service, apiKey: null };
     const routing = { defaultServiceId: null, bindings: settings.bindings };
+    await assistant.discover!();
+    await assistant.codexLimits!();
     await assistant.settings();
     await assistant.saveService(edit);
     await assistant.setRouting(routing, settings.revision);
@@ -85,6 +87,8 @@ describe('assistant commands', () => {
     await assistant.usage();
     await assistant.removeService('s1', 'r1');
     expect(invoke.mock.calls).toEqual([
+      ['assistant_discover', undefined],
+      ['assistant_codex_limits', undefined],
       ['assistant_settings', undefined],
       ['assistant_save_service', { service: edit }],
       ['assistant_set_routing', { routing, revision: 'v1' }],
@@ -93,6 +97,16 @@ describe('assistant commands', () => {
       ['assistant_usage', undefined],
       ['assistant_remove_service', { serviceId: 's1', recipientId: 'r1' }],
     ]);
+  });
+
+  it('keeps the model preference separate from scope and an explicit null distinct from omission', async () => {
+    invoke.mockClear();
+    await assistant.send(request);
+    const modelChoice = { model: 'text', effort: null };
+    await assistant.send({ ...request, modelChoice });
+    expect(invoke.mock.calls[0][1].request).not.toHaveProperty('modelChoice');
+    expect(invoke.mock.calls[1][1].request).toStrictEqual({ ...request, modelChoice });
+    expect(invoke.mock.calls[1][1].request.scope).not.toHaveProperty('modelChoice');
   });
 
   it('delivers only current deltas and resolves with the final usable sources', async () => {
@@ -135,6 +149,18 @@ describe('assistant commands', () => {
     invoke.mockRejectedValueOnce('unexpected provider reply');
     await expect(assistant.usage()).rejects.toMatchObject({ code: 'internal' });
     expect(invoke).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['assistantSignedOut', '未登录'],
+    ['assistantUnsupported', '暂不支持'],
+    ['invalidModelSettings', '模型或推理强度已不可用，请重新选择'],
+  ])('reports %s without reflecting native diagnostics', async (code, text) => {
+    invoke.mockRejectedValueOnce({ code, message: 'not for display' });
+    await expect(assistant.send(request)).rejects.toEqual({
+      code,
+      message: expect.stringContaining(text),
+    });
   });
 
   it('keeps unpriced, failed and incomplete costs separate from currency subtotals', () => {

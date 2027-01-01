@@ -1748,7 +1748,7 @@ dependencies = [
 
 [[package]]
 name = "lifedesk"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "getrandom 0.4.4",
  "lifedesk-assistant",
@@ -1770,10 +1770,12 @@ name = "lifedesk-assistant"
 version = "0.1.0"
 dependencies = [
  "keyring",
+ "libc",
  "reqwest",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tokio-util",
  "uuid",

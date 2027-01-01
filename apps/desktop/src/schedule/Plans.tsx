@@ -1,8 +1,8 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { displayDay, dueText, upcoming, type Group } from './calendar';
-import { count, percentage, type Project, type ScheduleIndex } from './model';
+import { displayDay, dueText, type Group } from './calendar';
+import { count, percentage, type Plan, type Project, type ScheduleIndex } from './model';
 import { Check } from './Common';
-import type { Agenda } from './hooks';
+import { isPlainClick, useRecent, type Agenda } from './hooks';
 import { makePlan, makeProject, type EditorEntry } from './Editor';
 import { OrderList } from './OrderList';
 import styles from './schedule.module.css';
@@ -17,7 +17,7 @@ import date from './icons/date.svg';
 export interface ViewProps {
   agenda: Agenda;
   index: ScheduleIndex;
-  open: (entry: EditorEntry) => void;
+  open: (entry: EditorEntry, action?: 'delete') => void;
 }
 
 function EditButton({ value, open }: { value: EditorEntry; open: ViewProps['open'] }) {
@@ -36,12 +36,20 @@ function EditButton({ value, open }: { value: EditorEntry; open: ViewProps['open
 
 interface GroupsProps extends ViewProps {
   groups: Group[];
-  recent: boolean;
+  pin?: (plan: Plan | null) => void;
   showProject?: (id: string | null, planId: string) => void;
 }
-export function Groups({ agenda, index, groups, recent, showProject, open }: GroupsProps) {
+export function Recent({
+  plans,
+  ...props
+}: Omit<GroupsProps, 'groups' | 'pin'> & { plans: Plan[] }) {
+  const { groups, pin } = useRecent(props.agenda, plans);
+  return <Groups {...props} groups={groups} pin={pin} />;
+}
+
+export function Groups({ agenda, index, groups, pin, showProject, open }: GroupsProps) {
   if (groups.length === 0)
-    return <p className={styles.hint}>{recent ? '近期暂无日程' : '没有符合条件的日程'}</p>;
+    return <p className={styles.hint}>{pin ? '近期暂无日程' : '没有符合条件的日程'}</p>;
   return (
     <>
       {groups.map((group) => {
@@ -66,7 +74,9 @@ export function Groups({ agenda, index, groups, recent, showProject, open }: Gro
                     <button
                       type="button"
                       className={styles.parent}
-                      onClick={() => showProject?.(plan.projectId, plan.id)}
+                      onClick={(event) =>
+                        isPlainClick(event) && showProject?.(plan.projectId, plan.id)
+                      }
                     >
                       <span>{plan.title}</span>
                       <small>
@@ -74,7 +84,7 @@ export function Groups({ agenda, index, groups, recent, showProject, open }: Gro
                       </small>
                     </button>
                   ) : (
-                    <Check {...{ plan, agenda, recent }} />
+                    <Check {...{ plan, agenda, pin }} />
                   )}
                   {showProject && (
                     <button
@@ -133,7 +143,7 @@ function Tree(props: TreeProps) {
                   type="button"
                   aria-expanded={expanded}
                   title={plan.description || plan.title}
-                  onClick={() => fold(plan.id)}
+                  onClick={(event) => event.detail <= 1 && isPlainClick(event) && fold(plan.id)}
                 >
                   <img src={down} alt="" />
                   <span>{plan.title}</span>
@@ -304,7 +314,7 @@ export function ProjectView(props: ProjectProps) {
               按日期查看
             </button>
           </header>
-          <Groups {...{ agenda, index, open }} groups={upcoming(leaves, agenda.today)} recent />
+          <Recent {...{ agenda, index, open }} plans={leaves} />
           <button className={styles.standalone} type="button" onClick={showStandalone}>
             <img src={calendar} alt="" />
             查看独立日程

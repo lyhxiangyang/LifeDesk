@@ -1,5 +1,6 @@
 import { expect, test, vi } from 'vitest';
 import type { AssistantRequest, AssistantResult } from '../assistant';
+import { overrideFor } from '../assistant/choice';
 import { serviceLabel } from '../assistant/labels';
 import { generate, type Context, type Intent } from './generate';
 import { inspectReference, reference, save } from './memory';
@@ -71,8 +72,10 @@ test('ambiguous direct recording waits for one explicit recipient, without forwa
   expect(search).toHaveBeenCalledOnce();
   expect(send).not.toHaveBeenCalled();
   const choice = settings.services[1];
+  ctx.action.modelOverride = overrideFor(choice, 'not-a-record-model', 'low');
   await propose(ctx, { mode: 'record', choice });
   expect(send).toHaveBeenCalledOnce();
+  expect(send.mock.calls[0][0]).not.toHaveProperty('modelChoice');
   expect(send.mock.calls[0][0]).toMatchObject({
     serviceId: 'second',
     recipientId: 'second',
@@ -223,7 +226,9 @@ test('a retained conclusion is reprocessed alone, and live disablement wins over
   old.items[0].sourceVaults = ['warehouse'];
   store.set('thread', old);
   const selected = reference(old, old.items[0]);
+  ctx.action.modelOverride = overrideFor(settings.services[0], 'not-a-retained-model', 'high');
   await propose(ctx, { mode: 'retained', memory: old, item: old.items[0] });
+  expect(send.mock.calls[0][0]).not.toHaveProperty('modelChoice');
   expect(send.mock.calls[0][0]).toMatchObject({
     input: '',
     history: [],

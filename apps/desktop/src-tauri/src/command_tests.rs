@@ -869,11 +869,13 @@ fn assistant_commands_share_startup_state_and_require_the_main_local_window() {
         InvokeResponse::Ok(_)
     ));
 
-    // Every command is invoked with its real renderer payload. Invalid inputs
-    // stop before opening a dialog, touching credentials or contacting a service.
+    // Invalid inputs stop before discovery, dialogs, credentials or generation.
     let request = json!({"requestId":"chat","purpose":"answer","serviceId":"absent","recipientId":"none",
         "scope":{"conversationId":"c","vaultId":null,"docId":null,"vaultIds":[]},
         "input":"查询","notes":[],"history":[],"memories":[]});
+    let mut selected = request.clone();
+    selected["requestId"] = json!("selected");
+    selected["modelChoice"] = json!({"model":"fixture","effort":null});
     let commands = [
         (
             "assistant_settings",
@@ -885,6 +887,18 @@ fn assistant_commands_share_startup_state_and_require_the_main_local_window() {
             json!({"service":{"id":null,"name":"本机测试","endpoint":"invalid","account":"sample",
             "model":"text","stream":false,"price":null,"recipientId":null,"apiKey":null}}),
             Err("invalidEndpoint"),
+        ),
+        (
+            "assistant_save_service",
+            json!({"service":{"name":"虚构助手","endpoint":"assistant://codex/extra",
+            "account":"sample","model":"default","stream":false,"price":null,"apiKey":null}}),
+            Err("invalidEndpoint"),
+        ),
+        (
+            "assistant_save_service",
+            json!({"service":{"name":"虚构助手","endpoint":"assistant://codex",
+            "account":"sample","model":"default","stream":true,"price":null,"apiKey":null}}),
+            Err("invalidInput"),
         ),
         (
             "assistant_remove_service",
@@ -912,6 +926,11 @@ fn assistant_commands_share_startup_state_and_require_the_main_local_window() {
             json!({"request":request,"channel":"__CHANNEL__:22"}),
             Err("cancelled"),
         ),
+        (
+            "assistant_send",
+            json!({"request":selected,"channel":"__CHANNEL__:23"}),
+            Err("unconfigured"),
+        ),
     ];
     for (name, args, expected) in commands {
         let invoke = || ipc(name, args.clone());
@@ -935,11 +954,36 @@ fn assistant_commands_share_startup_state_and_require_the_main_local_window() {
             Err(code) => assert_eq!(actual.unwrap_err()["code"], code, "{name}"),
         }
     }
+    for field in ["endpoint", "account", "recipientId", "apiKey"] {
+        let mut forged = selected.clone();
+        forged["modelChoice"][field] = json!("untrusted");
+        let invalid = ipc(
+            "assistant_send",
+            json!({"request":forged,"channel":"__CHANNEL__:24"}),
+        );
+        assert!(get_ipc_response(&view, invalid).unwrap_err().is_string());
+    }
+    // Exercise the metadata ACL and native check without probing an installed CLI.
+    for command in ["assistant_discover", "assistant_codex_limits"] {
+        let metadata = || ipc(command, json!({}));
+        assert!(get_ipc_response(&other, metadata())
+            .unwrap_err()
+            .is_string());
+        let mut remote = metadata();
+        remote.url = "https://example.invalid".parse().unwrap();
+        assert!(get_ipc_response(&view, remote).unwrap_err().is_string());
+    }
     // Protect against a navigation that happened after IPC dispatch, too.
     view.navigate("https://example.invalid".parse().unwrap())
         .unwrap();
-    let denied = get_ipc_response(&view, ipc("assistant_settings", json!({}))).unwrap_err();
-    assert_eq!(denied["code"], "permissionDenied");
+    for command in [
+        "assistant_settings",
+        "assistant_discover",
+        "assistant_codex_limits",
+    ] {
+        let denied = get_ipc_response(&view, ipc(command, json!({}))).unwrap_err();
+        assert_eq!(denied["code"], "permissionDenied");
+    }
 }
 
 #[test]

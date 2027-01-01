@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { assistant } from '../assistant';
+import { assistant as defaultAssistant } from '../assistant';
 import { inspectReference, sameRef } from './memory';
 import type { MemoryReferencesProps, SelectedMemory } from './types';
 import { Pair } from './Frame';
@@ -9,11 +9,13 @@ type Checked = Awaited<ReturnType<typeof inspectReference>>;
 
 function Reference({
   api,
+  assistant = defaultAssistant,
+  recipientId,
+  vaultIds,
   value,
   onRemove,
   onUpdate,
-}: {
-  api: MemoryReferencesProps['api'];
+}: Pick<MemoryReferencesProps, 'api' | 'assistant' | 'recipientId' | 'vaultIds'> & {
   value: SelectedMemory;
   onRemove: () => void;
   onUpdate: (next: SelectedMemory) => void;
@@ -39,7 +41,11 @@ function Reference({
       window.removeEventListener('focus', recheck);
       window.removeEventListener('lifedesk:memory-change', recheck);
     };
-  }, [api, value.memoryId, value.itemId, value.version, value.text, tick, recheck]);
+  }, [api, assistant, value.memoryId, value.itemId, value.version, value.text, tick, recheck]);
+  const withheld =
+    result &&
+    ((recipientId !== undefined && recipientId !== result.item.recipientId) ||
+      (vaultIds && result.item.sourceVaults.some((id) => !vaultIds.includes(id))));
   const changed = result && !sameRef(result.current, value);
   return (
     <div className={s.ref}>
@@ -48,7 +54,7 @@ function Reference({
           {result?.source.title ?? '引用的记忆'}
           {changed ? '有更新' : ''}
         </strong>
-        {result === null && <span className={s.warnTag}>未发送</span>}
+        {(result === null || withheld) && <span className={s.warnTag}>未发送</span>}
         {!changed && <button onClick={onRemove}>移除引用</button>}
       </div>
       {result === undefined && '正在核实来源…'}
@@ -57,6 +63,7 @@ function Reference({
           来源已删除、停用或无法核实授权。这条记忆和它的摘要不会随下条消息发送。
         </div>
       )}
+      {withheld && <div role="status">这条记忆不在当前服务获准的范围内，不会随消息发送。</div>}
       {result && !changed && <div className={s.copy}>{result.current.text}</div>}
       {changed && (
         <>
@@ -92,13 +99,13 @@ function Reference({
   );
 }
 
-export function MemoryReferences({ api, references, onChange }: MemoryReferencesProps) {
+export function MemoryReferences({ references, onChange, ...context }: MemoryReferencesProps) {
   if (!references.length) return null;
   return (
     <div className={s.references} aria-label="本次引用的记忆">
       {references.map((ref, i) => (
         <Reference
-          api={api}
+          {...context}
           key={JSON.stringify([ref.memoryId, ref.itemId, ref.version])}
           value={ref}
           onRemove={() => onChange(references.filter((_, index) => i !== index))}

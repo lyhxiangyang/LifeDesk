@@ -1,5 +1,20 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
+import { assistantErrors } from './errors';
 
+export type LocalAgent = {
+  id: string;
+  name: string;
+  status: 'ready' | 'signedOut' | 'unavailable' | 'unsupported';
+  models: string[];
+  defaultModel: string;
+  reasoningEfforts?: Record<string, string[]>;
+  defaultEfforts?: Record<string, string>;
+  account: string;
+};
+export type CodexLimits = {
+  account: string;
+  windows: { windowMinutes: number; remainingPercent: number }[];
+};
 export type Price = {
   currency: string;
   version: string;
@@ -12,6 +27,7 @@ export type Service = {
   endpoint: string;
   account: string;
   model: string;
+  effort?: string | null;
   stream: boolean;
   price: Price | null;
   recipientId: string;
@@ -44,12 +60,15 @@ export type Scope = {
   docId: string | null;
   vaultIds: string[];
   fullDocument?: boolean;
+  selectedServiceId?: string;
 };
+export type ModelChoice = { model: string; effort: string | null };
 export type AssistantRequest = {
   requestId: string;
   serviceId: string;
   recipientId: string;
   purpose: Purpose;
+  modelChoice?: ModelChoice;
   scope: Scope;
   input: string;
   history: HistoryMessage[];
@@ -83,6 +102,8 @@ export type AssistantResult = {
 export type Delta = { requestId: string; text: string };
 export type AssistantError = { code: string; message: string };
 export interface AssistantApi {
+  discover?(): Promise<LocalAgent[]>;
+  codexLimits?(): Promise<CodexLimits>;
   settings(): Promise<Settings>;
   saveService(service: SaveService): Promise<Service>;
   removeService(serviceId: string, recipientId: string): Promise<void>;
@@ -98,6 +119,16 @@ export function resolveService(settings: Settings, vaultId: string | null): Serv
   if (binding?.mode === 'disabled') return null;
   const id = binding?.mode === 'service' ? binding.serviceId : settings.defaultServiceId;
   return settings.services.find((service) => service.id === id) ?? null;
+}
+
+export type ServiceIdentity = Pick<Service, 'id' | 'recipientId'>;
+
+export function matchingService(settings: Settings, expected: ServiceIdentity) {
+  return (
+    settings.services.find(
+      (service) => service.id === expected.id && service.recipientId === expected.recipientId,
+    ) ?? null
+  );
 }
 
 export function summarizeUsage(records: readonly Usage[]) {
@@ -122,6 +153,7 @@ export function summarizeUsage(records: readonly Usage[]) {
 // IPC rejections can contain raw provider or deserialization details.
 // Display only fixed strings for known native error codes.
 const messages = new Map<string, string>([
+  ...Object.entries(assistantErrors),
   ['staleNote', '本篇内容已变化或不可用，请重新打开并核对后再发送。'],
   ['invalidInput', '请检查输入、模型和服务设置。'],
   ['invalidEndpoint', '请填写完整的 HTTPS 接口地址，不含账户、查询或片段。'],
@@ -166,6 +198,8 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 }
 
 export const assistant: AssistantApi = {
+  discover: () => call('assistant_discover'),
+  codexLimits: () => call('assistant_codex_limits'),
   settings: () => call('assistant_settings'),
   saveService: (service) => call('assistant_save_service', { service }),
   removeService: (serviceId, recipientId) =>

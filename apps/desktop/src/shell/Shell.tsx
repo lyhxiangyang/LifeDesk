@@ -44,6 +44,7 @@ type NoteRequest = { nonce: string; note: NoteInfo };
 type VaultMode = 'new' | 'open';
 type Modal =
   | { kind: 'search' }
+  | { kind: 'discard'; next: Section | null }
   | { kind: 'vault'; mode: VaultMode }
   | { kind: 'rename'; request: RenameRequest };
 
@@ -94,6 +95,9 @@ export function Shell({
   const [reviewed, setReviewed] = useState(false);
   const [importHidden, setImportHidden] = useState(false);
   const [toolBusy, setToolBusy] = useState(false);
+  const [modelBusy, setModelBusy] = useState(false);
+  const settingsBusy = toolBusy || modelBusy;
+  const settingsSearch = useRef<HTMLInputElement>(null);
   const runTool = useCallback(
     async (task: () => Promise<void>) => {
       setToolBusy(true);
@@ -166,7 +170,7 @@ export function Shell({
   }, [operations]);
   const openSettings = useCallback(
     (name?: string) => {
-      if (operations.maintaining()) return;
+      if (operations.maintaining() || modelBusy) return;
       setModal(null);
       setSection(sectionFor(name, tools));
       if (name === 'backup') {
@@ -174,7 +178,7 @@ export function Shell({
         batches.reload();
       }
     },
-    [operations, tools, batches.reload],
+    [operations, tools, batches.reload, modelBusy],
   );
 
   const exit = useExit({
@@ -237,13 +241,17 @@ export function Shell({
 
   useEffect(() => {
     function shortcut(event: KeyboardEvent) {
+      // Some IMEs omit the keydown flag. Keep their confirmation and dismissal
+      // keys out of child forms and the surrounding settings dialog.
+      if (event.target === composingTarget.current || composing(event)) {
+        if (section && (event.key === 'Enter' || event.key === 'Escape')) event.stopPropagation();
+        return;
+      }
       if (
         event.defaultPrevented ||
         event.altKey ||
         event.shiftKey ||
-        event.target === composingTarget.current ||
-        (event.target instanceof Element && event.target.closest('[inert],[hidden]')) ||
-        composing(event)
+        (event.target instanceof Element && event.target.closest('[inert],[hidden]'))
       )
         return;
       if (!event.metaKey && !event.ctrlKey) return;
@@ -253,38 +261,64 @@ export function Shell({
       event.stopPropagation();
       if (
         operations.maintaining() ||
+        settingsBusy ||
         modal ||
         exit ||
         event.repeat ||
         document.querySelector('dialog[open]')
       )
         return;
-      // Conversation overlays own the current action, including pending writes.
+      // Only the settings dialog itself may delegate to the settings search.
+      const settingsDialog = settingsSearch.current?.closest('[aria-modal="true"]');
       if (
-        !section &&
         [...document.querySelectorAll('[aria-modal="true"]')].some(
-          (panel) => !panel.closest('[inert],[hidden]'),
+          (panel) => panel !== settingsDialog && !panel.closest('[inert],[hidden]'),
         )
       )
         return;
+      if (section) {
+        if (key === 'k') {
+          settingsSearch.current?.focus({ preventScroll: true });
+          settingsSearch.current?.select();
+        }
+        return;
+      }
       if (key === 'k') globalSearch();
       if (key === 'n') newChat();
       if (key === ',') openSettings();
     }
     window.addEventListener('keydown', shortcut, true);
     return () => window.removeEventListener('keydown', shortcut, true);
-  }, [globalSearch, newChat, openSettings, modal, exit, section, operations]);
+  }, [globalSearch, newChat, openSettings, modal, exit, section, operations, settingsBusy]);
 
   const shared = { api, vaults, catalogs, refresh, updated, openNote, openSettings };
   const navigation = { openVault, globalSearch, goSchedule };
+  function changeSection(next: Section | null) {
+    if (next) openSettings(next);
+    else {
+      setSection(null);
+      setModal(null);
+    }
+  }
+  function leaveSection(next: Section | null) {
+    if (modal || exit || settingsBusy || operations.maintaining()) return;
+    const draft = settingsSearch.current
+      ?.closest('[data-settings="services"]')
+      ?.querySelector('form[data-settings-draft]');
+    if (draft && next !== section) {
+      // Dialog will return focus to the editor if the user decides to stay.
+      draft.querySelector<HTMLElement>('input:enabled, select:enabled')?.focus();
+      setModal({ kind: 'discard', next });
+    } else changeSection(next);
+  }
   function closeTool() {
     if (modal) {
       if (modal.kind === 'rename') batches.reload();
       dismiss();
-    } else setSection(null);
+    } else leaveSection(null);
   }
   function dismissTool() {
-    if (!operations.maintaining()) closeTool();
+    if (!operations.maintaining() && !settingsBusy) closeTool();
   }
   const toolProps: ToolProps = {
     ...shared,
@@ -435,15 +469,15 @@ export function Shell({
         <Dialog full label="设置" inactive={!!(modal || exit)} dismiss={dismissTool}>
           <Settings
             section={section}
-            select={openSettings}
+            select={leaveSection}
             state={state}
-            {...navigation}
-            newChat={newChat}
-            goHome={resumeKnowledge}
+            openVault={openVault}
+            searchRef={settingsSearch}
+            onBusyChange={setModelBusy}
             assistant={assistant}
             tools={tools}
             toolProps={toolProps}
-            busy={toolBusy}
+            busy={settingsBusy}
             recoverRename={
               Rename
                 ? (recoveryBatchId) => setModal({ kind: 'rename', request: { recoveryBatchId } })
@@ -451,6 +485,18 @@ export function Shell({
             }
             batches={batches}
           />
+        </Dialog>
+      )}
+      {modal?.kind === 'discard' && (
+        <Dialog label="放弃未保存的更改" dismiss={dismiss} inactive={!!exit}>
+          <h2>放弃未保存的更改？</h2>
+          <p>离开后，这次对模型服务的修改将不会保留。</p>
+          <div className={s.actions}>
+            <button onClick={() => changeSection(modal.next)}>放弃更改</button>
+            <button className={s.primary} data-initial="" onClick={dismiss}>
+              继续编辑
+            </button>
+          </div>
         </Dialog>
       )}
       {modal?.kind === 'search' && (

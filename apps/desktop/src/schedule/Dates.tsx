@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { dateGroups, shift, upcoming, validDay, type DateFilter } from './calendar';
+import { dateGroups, shift, validDay, type DateFilter } from './calendar';
 import { Month } from './Month';
-import { Groups, type ViewProps } from './Plans';
+import { Groups, Recent, type ViewProps } from './Plans';
 import { makePlan } from './Editor';
 import back from './icons/back.svg';
 import forward from './icons/forward.svg';
@@ -17,6 +17,7 @@ export interface DateView {
 
 interface DatesProps extends ViewProps {
   toolbar?: HTMLElement | null;
+  noticeAbove: (above: boolean) => void;
   view: DateView;
   setView: (next: DateView) => void;
   showProject: (id: string | null, planId: string) => void;
@@ -29,14 +30,23 @@ const filters = [
   ['undated', '未排期'],
 ] as const;
 
-export function Dates({ view, setView, showProject, agenda, index, open, toolbar }: DatesProps) {
+export function Dates({
+  view,
+  setView,
+  showProject,
+  agenda,
+  index,
+  open,
+  toolbar,
+  noticeAbove,
+}: DatesProps) {
   const { scope, filter } = view;
   const day = view.day ?? agenda.today;
   const [list, setList] = useState<DateFilter>();
   if (filter === 'month') {
     return (
       <Month
-        {...{ scope, day, agenda, index, open, toolbar }}
+        {...{ scope, day, agenda, index, open, toolbar, noticeAbove }}
         select={(day) => setView({ scope, filter, day })}
         returning={!!list}
         unscheduled={view.unscheduled}
@@ -49,7 +59,6 @@ export function Dates({ view, setView, showProject, agenda, index, open, toolbar
   const plans = (recent ? index.leaves : index.data.plans).filter(
     (p) => scope === undefined || p.projectId === scope,
   );
-  const groups = recent ? upcoming(plans, agenda.today) : dateGroups(plans, filter, day);
   return (
     <section className={styles.dates}>
       <header className={styles.heading}>
@@ -122,7 +131,11 @@ export function Dates({ view, setView, showProject, agenda, index, open, toolbar
           </button>
         </div>
       </nav>
-      <Groups {...{ agenda, index, open, groups, recent, showProject }} />
+      {recent ? (
+        <Recent {...{ agenda, index, open, plans, showProject }} />
+      ) : (
+        <Groups {...{ agenda, index, open, showProject }} groups={dateGroups(plans, filter, day)} />
+      )}
     </section>
   );
 }

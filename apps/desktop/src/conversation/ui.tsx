@@ -59,13 +59,23 @@ export function Button({ className = '', ...props }: ComponentProps<'button'>) {
 }
 
 export type Overlay =
-  'history' | 'scope' | 'local' | { delete: Thread } | { append: Append } | null;
+  | 'history'
+  | 'scope'
+  | 'local'
+  | { model: HTMLButtonElement }
+  | { effort: HTMLButtonElement }
+  | { delete: Thread }
+  | { append: Append }
+  | null;
 export type View = {
   host: Host;
   session: ChatSession;
   state: ReturnType<ChatSession['snapshot']>;
   summary: { exists: boolean; pending: number; written: number } | null;
   compact: boolean;
+  stacked?: boolean;
+  modelOpen?: boolean;
+  effortOpen?: boolean;
   home: boolean;
   show(overlay: Overlay): void;
   start(): void;

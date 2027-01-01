@@ -12,6 +12,8 @@ import { Button, Dialog, type Overlay, type View } from './ui';
 import type { ConversationProps, Host, NoteConversationProps } from './types';
 import s from './chat.module.css';
 
+const pickerTrigger = '[data-model-trigger], [data-effort-trigger]';
+
 export function Feedback({ view }: { view: View }) {
   const {
     state: { loadFailed, notice, invalid, current, panel, followUp },
@@ -98,6 +100,8 @@ function Frame({ host }: { host: Host }) {
     !state.settingsFailed &&
     (!state.settings || !!serviceFor(state.settings, current, host));
   const modal = !!overlay || !!panel || state.preparing;
+  const pickerOpen =
+    !!overlay && typeof overlay === 'object' && ('model' in overlay || 'effort' in overlay);
   const wasModal = useRef(false);
   useNavigationLock(host.active && (modal || state.deleting));
 
@@ -148,8 +152,14 @@ function Frame({ host }: { host: Host }) {
       return;
     }
     if (!host.active) return;
-    if (wasModal.current && trigger.current?.isConnected && !trigger.current.matches(':disabled')) {
-      trigger.current.focus({ preventScroll: true });
+    const picker = trigger.current?.hasAttribute('data-model-trigger')
+      ? '[data-model-trigger]'
+      : trigger.current?.hasAttribute('data-effort-trigger')
+        ? '[data-effort-trigger]'
+        : null;
+    const target = picker ? root.current?.querySelector<HTMLElement>(picker) : trigger.current;
+    if (wasModal.current && target?.isConnected && !target.matches(':disabled')) {
+      target.focus({ preventScroll: true });
     } else focusInput();
     wasModal.current = false;
   }, [id, host.active, modal, centered]);
@@ -162,6 +172,9 @@ function Frame({ host }: { host: Host }) {
     state,
     summary,
     compact,
+    stacked: width < 560,
+    modelOpen: !!overlay && typeof overlay === 'object' && 'model' in overlay,
+    effortOpen: !!overlay && typeof overlay === 'object' && 'effort' in overlay,
     home,
     show: setOverlay,
     start: () => {
@@ -196,14 +209,20 @@ function Frame({ host }: { host: Host }) {
     >
       <div
         className={s.frame}
-        inert={!host.active || modal || state.deleting}
+        data-picker-open={pickerOpen}
+        inert={!host.active || (modal && !pickerOpen) || state.deleting}
         onFocusCapture={(e) => {
-          if (!modal) trigger.current = e.target;
+          if (!modal || (pickerOpen && e.target.matches(pickerTrigger))) trigger.current = e.target;
         }}
         onClickCapture={(e) => {
           // WebKit does not always focus buttons on pointer clicks.
-          if (!modal && e.target instanceof Element) {
+          if ((!modal || pickerOpen) && e.target instanceof Element) {
             const button = e.target.closest('button');
+            if (pickerOpen && !button?.matches(pickerTrigger)) {
+              e.preventDefault();
+              e.stopPropagation();
+              return;
+            }
             if (button) trigger.current = button;
           }
         }}

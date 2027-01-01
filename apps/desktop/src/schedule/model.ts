@@ -249,6 +249,7 @@ export type Change =
   | { type: 'plan'; value: Plan }
   | { type: 'remove'; id: string }
   | { type: 'complete'; id: string; at: string | null }
+  | { type: 'reschedule'; id: string; date: string }
   | { type: 'move'; id: string; to: number };
 
 function upsert<T extends Item>(items: T[], entry: T) {
@@ -284,6 +285,11 @@ export function change(data: ScheduleData, action: Change): ScheduleData {
   }
   const target = index.plans.get(action.id);
   requireValid(target, '计划已变动，请重新读取。');
+  if (action.type === 'reschedule') {
+    requireValid(target.date && validDay(action.date), '请选择有效的日期。');
+    if (action.date === target.date) return data;
+    return { ...data, plans: upsert(data.plans, { ...target, date: action.date }) };
+  }
   if (action.type === 'complete') {
     requireValid(!index.under(target.id).length, '仅最下级计划可勾选完成。');
     return readSchedule({

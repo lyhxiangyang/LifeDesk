@@ -115,6 +115,29 @@ describe('project and leaf progress', () => {
       expect(() => change(data, { type: 'move', id: 'a', to })).toThrow(ScheduleError);
   });
 
+  it('reschedules only the chosen entry, including a parent or an already completed child', () => {
+    const data = fixture(
+      plan('a'),
+      { ...plan('child', 'a', true), time: '18:25' },
+      { ...plan('event'), projectId: null },
+      plan('sibling', 'a'),
+    );
+    for (const id of ['a', 'child', 'event']) {
+      const date = '2028-02-29';
+      const next = change(data, { type: 'reschedule', id, date });
+      expect(next.plans).toEqual(data.plans.map((p) => (p.id === id ? { ...p, date } : p)));
+      expect(next.projects).toEqual(data.projects);
+      expect(totals(next)).toEqual(totals(data));
+      expect(change(next, { type: 'reschedule', id, date })).toBe(next);
+    }
+    for (const date of ['', '2027-02-29', '0000-01-01', '2026-1-1']) {
+      expect(() => change(data, { type: 'reschedule', id: 'a', date })).toThrow(ScheduleError);
+    }
+    expect(() => change(data, { type: 'reschedule', id: 'missing', date: '2026-12-25' })).toThrow(
+      ScheduleError,
+    );
+  });
+
   it('treats optional project dates as hints only, without changing plan data', () => {
     const data = fixture(plan('a'));
     const dates = {

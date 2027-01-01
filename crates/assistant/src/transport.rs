@@ -6,10 +6,37 @@ use reqwest::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{net::IpAddr, time::Duration};
+use std::{net::IpAddr, sync::LazyLock, time::Duration};
 
 const MAX_RESPONSE: usize = 2 * 1024 * 1024;
 const MAX_TEXT: usize = 256 * 1024;
+const OPENAI: &str = "https://api.openai.com/v1/chat/completions";
+const DEEPSEEK: &str = "https://api.deepseek.com/chat/completions";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ApiModel {
+    endpoint: String,
+    model: String,
+    efforts: Vec<String>,
+}
+
+// This allowlist is shared with the settings UI. Never accept a
+// capability list or a provider name from the renderer.
+pub(crate) fn validate_effort(url: &str, model: &str, effort: &str) -> Result<()> {
+    static MODELS: LazyLock<serde_json::Result<Vec<ApiModel>>> =
+        LazyLock::new(|| serde_json::from_str(include_str!("../api-efforts.json")));
+    let models = MODELS.as_ref().map_err(|_| Error::INTERNAL)?;
+    if models.iter().any(|entry| {
+        url == entry.endpoint
+            && model == entry.model
+            && entry.efforts.iter().any(|level| level == effort)
+    }) {
+        Ok(())
+    } else {
+        Err(Error::INVALID_MODEL_SETTINGS)
+    }
+}
 
 fn permitted(ip: IpAddr) -> bool {
     let ip = ip.to_canonical();
@@ -111,19 +138,39 @@ struct Completion {
     usage: Option<Tokens>,
 }
 
+enum Finish {
+    Stop,
+    ProbeLimit,
+}
+
 #[derive(Default)]
 pub(crate) struct Output {
     pub text: String,
     pub tokens: Tokens,
-    stopped: bool,
+    finish: Option<Finish>,
     published: usize,
 }
 
 impl Output {
+    // The adapter returns a final message, not a Chat Completions event. It
+    // has no API secret to check for reflection and never publishes deltas.
+    pub(crate) fn agent(text: String, tokens: Tokens) -> Result<Self> {
+        if text.len() > MAX_TEXT || text.trim().is_empty() {
+            return Err(Error::INCOMPLETE);
+        }
+        Ok(Self {
+            text,
+            tokens,
+            finish: Some(Finish::Stop),
+            published: 0,
+        })
+    }
+
     fn accept(
         &mut self,
         bytes: &[u8],
         streaming: bool,
+        allow_probe_limit: bool,
         secret: &str,
         emit: &mut impl FnMut(String) -> Result<()>,
     ) -> Result<()> {
@@ -139,7 +186,7 @@ impl Output {
         if streaming && has_usage && response.choices.is_empty() {
             return Ok(());
         }
-        if response.choices.len() != 1 || self.stopped {
+        if response.choices.len() != 1 || self.finish.is_some() {
             return Err(Error::INVALID_RESPONSE);
         }
         let choice = response
@@ -150,15 +197,16 @@ impl Output {
         if choice.index.unwrap_or(0) != 0 {
             return Err(Error::INVALID_RESPONSE);
         }
-        match choice.finish_reason.as_deref() {
-            Some("stop") => self.stopped = true,
-            None if streaming => (),
-            _ => return Err(Error::INCOMPLETE),
-        }
         let message = if streaming {
             choice.delta
         } else {
             choice.message
+        };
+        self.finish = match choice.finish_reason.as_deref() {
+            Some("stop") => Some(Finish::Stop),
+            Some("length") if allow_probe_limit && message.is_some() => Some(Finish::ProbeLimit),
+            None if streaming => None,
+            _ => return Err(Error::INCOMPLETE),
         };
         if let Some(message) = message {
             if message.tool_calls.is_some()
@@ -190,14 +238,18 @@ impl Output {
                     }
                 }
             }
-        } else if !self.stopped {
+        } else if self.finish.is_none() {
             return Err(Error::INVALID_RESPONSE);
         }
         Ok(())
     }
 
     fn finish(self, streaming: bool, emit: &mut impl FnMut(String) -> Result<()>) -> Result<Self> {
-        if self.text.trim().is_empty() {
+        // A capped reasoning probe can spend its entire budget before the
+        // first visible token. Require actual generation evidence in that case.
+        let generated = matches!(self.finish, Some(Finish::ProbeLimit))
+            && self.tokens.completion_tokens.is_some_and(|n| n > 0);
+        if self.text.trim().is_empty() && !generated {
             return Err(Error::INCOMPLETE);
         }
         if streaming && self.published < self.text.len() {
@@ -213,6 +265,7 @@ struct Events {
     data: Vec<u8>,
     cr: bool,
     output: Output,
+    allow_probe_limit: bool,
 }
 
 impl Events {
@@ -237,7 +290,8 @@ impl Events {
                 if self.data == b"[DONE]" {
                     return Ok(true);
                 }
-                self.output.accept(&self.data, true, secret, emit)?;
+                self.output
+                    .accept(&self.data, true, self.allow_probe_limit, secret, emit)?;
                 self.data.clear();
             } else {
                 let line = self
@@ -261,6 +315,48 @@ impl Events {
         }
         Ok(false)
     }
+}
+
+fn request_body(
+    url: &str,
+    model: &str,
+    effort: Option<&str>,
+    messages: Vec<Value>,
+    stream: bool,
+    probe: bool,
+) -> Result<(Value, bool)> {
+    if let Some(effort) = effort {
+        validate_effort(url, model, effort)?;
+    }
+    let mut body = json!({"model": model, "messages": messages, "stream": stream});
+    if stream {
+        body["stream_options"] = json!({"include_usage": true});
+    }
+    // Exact canonical destinations only. A compatible server may reject
+    // provider-specific fields even if its model happens to share the name.
+    let mut allow_probe_limit = false;
+    if probe {
+        match (url, model) {
+            (OPENAI, "gpt-5.4-mini") => {
+                body["max_completion_tokens"] = json!(32);
+            }
+            (DEEPSEEK, "deepseek-flash") => {
+                body["max_tokens"] = json!(32);
+                body["thinking"] = json!({"type": "disabled"});
+            }
+            ("https://opencode.ai/inference/openai/v1/chat/completions", "deepseek-v4-pro") => {
+                body["max_tokens"] = json!(64);
+                allow_probe_limit = true;
+            }
+            _ => body["max_tokens"] = json!(8),
+        }
+    } else if let Some(effort) = effort {
+        body["reasoning_effort"] = json!(effort);
+        if url == DEEPSEEK {
+            body["thinking"] = json!({"type": "enabled"});
+        }
+    }
+    Ok((body, allow_probe_limit))
 }
 
 pub(crate) async fn generate(
@@ -288,13 +384,14 @@ pub(crate) async fn generate(
         .timeout(timeout)
         .build()
         .map_err(|_| Error::INTERNAL)?;
-    let mut body = json!({"model": service.model, "messages": messages, "stream": service.stream});
-    if service.stream {
-        body["stream_options"] = json!({"include_usage": true});
-    }
-    if probe {
-        body["max_tokens"] = json!(8);
-    }
+    let (body, allow_probe_limit) = request_body(
+        url.as_str(),
+        &service.model,
+        service.effort.as_deref(),
+        messages,
+        service.stream,
+        probe,
+    )?;
     let https = url.scheme() == "https";
     let mut request = client
         .post(url)
@@ -318,7 +415,10 @@ pub(crate) async fn generate(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.split(';').next())
         .is_some_and(|mime| mime.trim().eq_ignore_ascii_case("text/event-stream"));
-    let mut events = Events::default();
+    let mut events = Events {
+        allow_probe_limit,
+        ..Events::default()
+    };
     let mut json = Vec::new();
     let mut size = 0;
     while let Some(chunk) = response.chunk().await.map_err(network)? {
@@ -338,13 +438,184 @@ pub(crate) async fn generate(
         return Err(Error::INCOMPLETE);
     }
     let mut output = Output::default();
-    output.accept(&json, false, key, &mut emit)?;
+    output.accept(&json, false, allow_probe_limit, key, &mut emit)?;
     output.finish(false, &mut emit)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const OPENCODE: &str = "https://opencode.ai/inference/openai/v1/chat/completions";
+
+    #[test]
+    fn only_exact_preset_probes_change_the_compatible_request() {
+        let compatible = json!({"max_tokens":8});
+        for (url, model, options, limited) in [
+            (
+                OPENAI,
+                "gpt-5.4-mini",
+                json!({"max_completion_tokens":32}),
+                false,
+            ),
+            (
+                DEEPSEEK,
+                "deepseek-flash",
+                json!({"max_tokens":32,"thinking":{"type":"disabled"}}),
+                false,
+            ),
+            (OPENCODE, "deepseek-v4-pro", json!({"max_tokens":64}), true),
+            (
+                "https://api.openai.com.example.invalid/v1/chat/completions",
+                "gpt-5.4-mini",
+                compatible.clone(),
+                false,
+            ),
+            (
+                "https://api.deepseek.com/team/chat/completions",
+                "deepseek-flash",
+                compatible.clone(),
+                false,
+            ),
+            (OPENCODE, "another-model", compatible.clone(), false),
+            (
+                "https://example.invalid/chat/completions",
+                "deepseek-v4-pro",
+                compatible,
+                false,
+            ),
+        ] {
+            let messages = vec![json!({"role":"user","content":"Reply only OK."})];
+            let mut expected = json!({"model":model,"messages":messages,"stream":true,
+                "stream_options":{"include_usage":true}});
+            assert_eq!(
+                request_body(url, model, None, messages.clone(), true, false).unwrap(),
+                (expected.clone(), false)
+            );
+            expected
+                .as_object_mut()
+                .unwrap()
+                .extend(options.as_object().unwrap().clone());
+            assert_eq!(
+                request_body(url, model, None, messages, true, true).unwrap(),
+                (expected, limited)
+            );
+        }
+    }
+
+    #[test]
+    fn exact_api_efforts_are_explicit_and_do_not_override_probe_budgets() {
+        for (url, model, efforts, probe) in [
+            (
+                OPENAI,
+                "gpt-5.4-mini",
+                &["none", "low", "medium", "high", "xhigh"][..],
+                json!({"max_completion_tokens":32}),
+            ),
+            (
+                DEEPSEEK,
+                "deepseek-flash",
+                &["low", "high", "max"][..],
+                json!({"max_tokens":32,"thinking":{"type":"disabled"}}),
+            ),
+        ] {
+            let messages = vec![json!({"role":"user","content":"Reply only OK."})];
+            for stream in [true, false] {
+                let mut base = json!({"model":model, "messages":messages, "stream":stream});
+                if stream {
+                    base["stream_options"] = json!({"include_usage":true});
+                }
+                let body = |effort, test| {
+                    request_body(url, model, effort, messages.clone(), stream, test).unwrap()
+                };
+                assert_eq!(body(None, false), (base.clone(), false));
+                let mut test = base.clone();
+                test.as_object_mut()
+                    .unwrap()
+                    .extend(probe.as_object().unwrap().clone());
+                for &level in efforts {
+                    let mut expected = base.clone();
+                    expected["reasoning_effort"] = json!(level);
+                    if url == DEEPSEEK {
+                        expected["thinking"] = json!({"type":"enabled"});
+                    }
+                    assert_eq!(body(Some(level), false), (expected, false));
+                    assert_eq!(body(Some(level), true), (test.clone(), false));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn incompatible_model_endpoint_or_level_never_builds_a_request_with_an_override() {
+        for (url, model, effort) in [
+            (OPENAI, "gpt-5.4-mini", "max"),
+            (OPENAI, "gpt-5.4-mini", " high"),
+            (OPENAI, "other", "high"),
+            (DEEPSEEK, "deepseek-flash", "medium"),
+            (DEEPSEEK, "deepseek-flash", "none"),
+            (DEEPSEEK, "gpt-5.4-mini", "high"),
+            (OPENCODE, "deepseek-v4-pro", "high"),
+            (
+                "https://api.openai.com.invalid/v1/chat/completions",
+                "gpt-5.4-mini",
+                "high",
+            ),
+            (
+                "https://api.deepseek.com/team/chat/completions",
+                "deepseek-flash",
+                "max",
+            ),
+        ] {
+            for probe in [false, true] {
+                assert_eq!(
+                    request_body(url, model, Some(effort), vec![], true, probe),
+                    Err(Error::INVALID_MODEL_SETTINGS)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn length_requires_a_valid_capped_probe_and_evidence_of_output() {
+        let capped = br#"{"choices":[{"message":{"content":null},"finish_reason":"length"}],"usage":{"completion_tokens":64}}"#;
+        let parse = |bytes: &[u8], limited| {
+            let mut output = Output::default();
+            output.accept(bytes, false, limited, "fixture-only", &mut |_| Ok(()))?;
+            output.finish(false, &mut |_| Ok(()))
+        };
+        assert_eq!(
+            parse(capped, true).unwrap().tokens.completion_tokens,
+            Some(64)
+        );
+        assert_eq!(parse(capped, false).err(), Some(Error::INCOMPLETE));
+        for invalid in [
+            r#"{"choices":[{"message":{},"finish_reason":"length"}]}"#,
+            r#"{"choices":[{"message":{},"finish_reason":"stop"}],"usage":{"completion_tokens":64}}"#,
+            r#"{"choices":[{"message":{"tool_calls":[]},"finish_reason":"length"}],"usage":{"completion_tokens":64}}"#,
+            r#"{"choices":[{"message":{"content":"fixture-only"},"finish_reason":"length"}]}"#,
+            r#"{"choices":[{"message":{"content":"x"},"finish_reason":"content_filter"}]}"#,
+        ] {
+            assert!(parse(invalid.as_bytes(), true).is_err());
+        }
+        let sse = concat!(
+            "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"length\"}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"completion_tokens\":64}}\n\n",
+            "data: [DONE]\n\n",
+        );
+        let mut events = Events {
+            allow_probe_limit: true,
+            ..Events::default()
+        };
+        assert!(events
+            .feed(sse.as_bytes(), "fixture-only", &mut |_| Ok(()))
+            .unwrap());
+        assert!(events.output.finish(true, &mut |_| Ok(())).is_ok());
+        assert_eq!(
+            Events::default().feed(sse.as_bytes(), "fixture-only", &mut |_| Ok(())),
+            Err(Error::INCOMPLETE)
+        );
+    }
 
     #[test]
     fn every_byte_can_be_a_separate_event_stream_chunk() {

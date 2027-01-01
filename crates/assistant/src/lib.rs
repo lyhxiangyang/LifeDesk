@@ -1,8 +1,9 @@
-//! Native Chat Completions boundary. Only validated, registered services may
+//! Native AI boundary. Only validated, registered services may
 //! receive requests. Storage and OS credential operations run off the UI thread.
 mod config;
 mod context;
 mod credentials;
+mod local_agent;
 mod transport;
 mod types;
 
@@ -16,7 +17,7 @@ use credentials::Credentials;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -25,6 +26,21 @@ use tokio_util::sync::CancellationToken;
 use zeroize::Zeroizing;
 
 use AssistantError as Error;
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalAgent {
+    pub id: String,
+    pub name: String,
+    pub status: String,
+    pub models: Vec<String>,
+    pub default_model: String,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub reasoning_efforts: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub default_efforts: BTreeMap<String, String>,
+    pub account: String,
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Area {
@@ -54,9 +70,15 @@ struct Record {
     receipt: Option<Receipt>,
 }
 
+enum Target {
+    Api(Zeroizing<String>),
+    // Pin a catalog-checked model across preflight and the fresh turn process.
+    Agent(Option<String>),
+}
+
 struct Prepared {
     service: Service,
-    key: Zeroizing<String>,
+    target: Target,
     context: Context,
     usage: Usage,
 }
@@ -87,16 +109,58 @@ impl Drop for Active {
 pub struct Assistant {
     store: Arc<dyn Storage>,
     credentials: Arc<dyn Credentials>,
+    #[cfg(test)]
+    test_agent: Option<Arc<tests::Agent>>,
     requests: Arc<Mutex<Requests>>,
     gate: Arc<Mutex<()>>,
     timeout: Duration,
 }
 
 impl Assistant {
+    /// Explicit settings action only. Run on the same blocking pool as saving a service.
+    pub fn discover(&self) -> Vec<LocalAgent> {
+        #[cfg(test)]
+        if let Some(agent) = &self.test_agent {
+            return agent.discover();
+        }
+        local_agent::discover()
+    }
+
+    /// Manual metadata refresh only. Independent of discovery and chat requests.
+    pub fn codex_limits(&self) -> Result<CodexLimits> {
+        local_agent::limits()
+    }
+
+    fn check_agent(&self, service: &Service) -> Result<()> {
+        #[cfg(test)]
+        if let Some(agent) = &self.test_agent {
+            return agent.check(service, false).map(|_| ());
+        }
+        local_agent::check(service)
+    }
+
+    async fn generate_agent(
+        &self,
+        service: &Service,
+        checked_model: Option<&str>,
+        messages: Vec<Value>,
+        probe: bool,
+    ) -> Result<local_agent::Reply> {
+        #[cfg(test)]
+        if let Some(agent) = &self.test_agent {
+            return agent
+                .generate(service, checked_model, messages, probe, self.timeout)
+                .await;
+        }
+        local_agent::generate(service, checked_model, messages, probe, self.timeout).await
+    }
+
     pub fn new(store: Arc<dyn Storage>) -> Self {
         Self {
             store,
             credentials: Arc::new(credentials::Native),
+            #[cfg(test)]
+            test_agent: None,
             requests: Arc::default(),
             gate: Arc::default(),
             timeout: Duration::from_secs(120),
@@ -194,7 +258,7 @@ impl Assistant {
 
     fn prepare(
         &self,
-        request: AssistantRequest,
+        mut request: AssistantRequest,
         probe: bool,
         token: CancellationToken,
     ) -> Result<Prepared> {
@@ -202,11 +266,27 @@ impl Assistant {
             return Err(Error::DUPLICATE_REQUEST);
         }
         let settings = self.settings()?;
-        let service = settings
-            .service(&request.service_id, &request.recipient_id)?
-            .clone();
-        let key = credentials::load(self.credentials.as_ref(), &service)?;
-        // Keychain prompts can take time. Resolve routes and source versions after
+        let registered = settings.service(&request.service_id, &request.recipient_id)?;
+        // Reorganizing retained memories has no active conversation to inherit.
+        let chat_summary = request.model_choice.is_some() && request.purpose == Purpose::Organize;
+        if chat_summary && request.history.is_empty() && request.notes.is_empty() {
+            return Err(Error::INVALID_INPUT);
+        }
+        let service = registered.for_request(request.purpose, request.model_choice.take())?;
+        let target = if service.is_agent() {
+            let changed = service.model != registered.model;
+            let checked = local_agent::inspect_request(&token, async {
+                #[cfg(test)]
+                if let Some(agent) = &self.test_agent {
+                    return agent.preflight(&service, changed).await;
+                }
+                local_agent::verify(&service, changed).await
+            })?;
+            Target::Agent(checked)
+        } else {
+            Target::Api(credentials::load(self.credentials.as_ref(), &service)?)
+        };
+        // Account checks and keychain prompts can take time. Resolve sources after
         // access is granted, with no intervening changes to the service registry.
         let _gate = self.gate.lock().map_err(|_| Error::INTERNAL)?;
         if token.is_cancelled() {
@@ -222,6 +302,11 @@ impl Assistant {
         } else {
             context::build(self, request, &settings)?
         };
+        // A forged or out-of-scope history entry cannot turn a retained-only
+        // operation into a chat summary.
+        if chat_summary && context.history.is_empty() && context.notes.is_empty() {
+            return Err(Error::INVALID_INPUT);
+        }
         if token.is_cancelled() {
             return Err(Error::CANCELLED);
         }
@@ -229,7 +314,10 @@ impl Assistant {
             request_id: id,
             service_id: service.id.clone(),
             recipient_id: service.recipient_id.clone(),
-            model: service.model.clone(),
+            model: match &target {
+                Target::Agent(Some(model)) => model.clone(),
+                _ => service.model.clone(),
+            },
             purpose,
             started_at: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -247,7 +335,7 @@ impl Assistant {
         self.persist_record(&usage, None)?;
         Ok(Prepared {
             service,
-            key,
+            target,
             context,
             usage,
         })
@@ -318,15 +406,42 @@ impl Assistant {
             .map_err(|_| Error::INTERNAL)??;
         let started = Instant::now();
         let messages = std::mem::take(&mut prepared.context.messages);
+        // Keep both transports inside select! so cancellation drops the live
+        // response or child process before finalizing the same usage record.
+        let generate = async {
+            match &prepared.target {
+                Target::Agent(checked) => {
+                    let reply = self
+                        .generate_agent(&prepared.service, checked.as_deref(), messages, probe)
+                        .await?;
+                    prepared.usage.model = reply.model;
+                    transport::Output::agent(reply.text, reply.tokens)
+                }
+                Target::Api(key) => {
+                    transport::generate(
+                        &prepared.service,
+                        key,
+                        messages,
+                        probe,
+                        self.timeout,
+                        |text| {
+                            if active.token.is_cancelled() {
+                                return Err(Error::CANCELLED);
+                            }
+                            emit(Delta {
+                                request_id: active.id.clone(),
+                                text,
+                            })
+                        },
+                    )
+                    .await
+                }
+            }
+        };
         let output = tokio::select! {
             biased;
             _ = active.token.cancelled() => Err(Error::CANCELLED),
-            result = transport::generate(&prepared.service, &prepared.key, messages, probe, self.timeout, |text| {
-                if active.token.is_cancelled() {
-                    return Err(Error::CANCELLED);
-                }
-                emit(Delta { request_id: active.id.clone(), text })
-            }) => result,
+            result = generate => result,
         };
         let worker = self.clone();
         spawn_blocking(move || worker.complete(prepared, output, active, started))
@@ -353,6 +468,7 @@ impl Assistant {
             service_id,
             recipient_id,
             purpose: Purpose::Test,
+            model_choice: None,
             scope: Scope::default(),
             input: String::new(),
             history: vec![],

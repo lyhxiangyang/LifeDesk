@@ -1,3 +1,4 @@
+import type { ModelChoice } from '../assistant';
 import type { DesktopApi } from '../bridge';
 import { cursorAt, hasContent, type Thread, type Turn } from './types';
 
@@ -130,10 +131,23 @@ export function interrupt(thread: Thread, turn: Turn, error: string): Thread {
 
 const str = (value: unknown) => typeof value === 'string';
 const optional = (value: unknown) => value === null || str(value);
+const choice = (value: ModelChoice) =>
+  str(value?.model) && !!value.model.trim() && optional(value.effort);
 function valid(key: string, t: Thread): boolean {
   return (
     t?.schema === 1 &&
     t.scope?.conversationId === key &&
+    (t.selection === undefined ||
+      (t.scope.vaultId === null &&
+        t.scope.docId === null &&
+        str(t.selection?.id) &&
+        str(t.selection.recipientId))) &&
+    (t.modelOverride === undefined ||
+      (choice(t.modelOverride) &&
+        str(t.modelOverride.serviceId) &&
+        str(t.modelOverride.recipientId) &&
+        str(t.modelOverride.baseModel) &&
+        optional(t.modelOverride.baseEffort))) &&
     optional(t.scope.vaultId) &&
     optional(t.scope.docId) &&
     optional(t.noteVersion) &&
@@ -160,6 +174,7 @@ function valid(key: string, t: Thread): boolean {
         str(turn.serviceId) &&
         str(turn.serviceName) &&
         (turn.error === undefined || str(turn.error)) &&
+        (turn.rejectedModel === undefined || choice(turn.rejectedModel)) &&
         (turn.appendTo === undefined || str(turn.appendTo)) &&
         (turn.state === 'interrupted' ||
           turn.state === 'complete' ||

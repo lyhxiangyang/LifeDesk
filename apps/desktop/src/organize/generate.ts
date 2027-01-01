@@ -6,9 +6,12 @@ import type {
   Service,
   Settings,
 } from '../assistant';
-import { resolveService } from '../assistant';
+import { matchingService, resolveService } from '../assistant';
+import { choiceFields, modelState } from '../assistant/choice';
+import { assistantIssue, invalidateAssistant } from '../assistant/discovery';
+import { codexEndpoint } from '../assistant/endpoints';
 import type { DesktopApi, NoteSnapshot } from '../bridge';
-import { check, normalized, uid } from './common';
+import { check, codeOf, normalized, uid } from './common';
 import {
   book,
   forItem,
@@ -179,16 +182,37 @@ export async function generate(
     );
   const settings = await assistant.settings();
   let service = resolveService(settings, scope.vaultId);
+  if (scope.selectedServiceId !== undefined) {
+    const receiver = ctx.action.receiver;
+    check(
+      ctx.action.mode === 'organize' &&
+        !retained &&
+        !note &&
+        scope.vaultId === null &&
+        scope.docId === null &&
+        !full &&
+        receiver?.id === scope.selectedServiceId,
+      'permissionDenied',
+    );
+    service = matchingService(settings, receiver);
+  }
+  if (!record && !retained && ctx.action.receiver) {
+    check(
+      service &&
+        service.id === ctx.action.receiver.id &&
+        service.recipientId === ctx.action.receiver.recipientId,
+      'recipientChanged',
+    );
+  }
   if (record) {
     if (intent.mode === 'record') {
       const { choice } = intent;
-      service =
-        settings.services.find((s) => s.id === choice.id && s.recipientId === choice.recipientId) ??
-        null;
+      service = matchingService(settings, choice);
       check(service, 'recipientChanged');
       scope.vaultId = null;
       scope.vaultIds = [];
     } else {
+      if (ctx.action.confirmService) return { services: settings.services };
       scope.vaultId = await matchRecord(api, input, scope, settings, signal);
       check(!signal.aborted, 'cancelled');
       if (!scope.vaultId) {
@@ -202,6 +226,19 @@ export async function generate(
   if (retained && !scope.vaultId)
     service = settings.services.find((s) => s.recipientId === retained.item.recipientId) ?? null;
   check(service, 'unconfigured');
+  const override =
+    !retained && ctx.action.mode === 'organize' ? ctx.action.modelOverride : undefined;
+  if (override) {
+    check(
+      ctx.action.receiver && !modelState(assistant, settings, service, override).issue,
+      'invalidModelSettings',
+    );
+  } else check(!assistantIssue(assistant, service), 'recipientChanged');
+  const recipient = service;
+  const authorizedIds = scope.vaultIds.filter((id) => {
+    const route = resolveService(settings, id);
+    return route?.id === recipient.id && route.recipientId === recipient.recipientId;
+  });
   const selections = retained
     ? [reference(retained.memory, retained.item)]
     : note || record
@@ -214,7 +251,7 @@ export async function generate(
       live &&
       sameRef(live.current, ref) &&
       live.item.recipientId === service.recipientId &&
-      live.item.sourceVaults.every((v) => scope.vaultIds.includes(v))
+      live.item.sourceVaults.every((v) => authorizedIds.includes(v))
     )
       sources.push({ ref, item: live.item });
   }
@@ -222,7 +259,8 @@ export async function generate(
   const request: AssistantRequest = {
     requestId: uid(),
     purpose: record ? 'record' : 'organize',
-    scope,
+    ...choiceFields(override),
+    scope: { ...scope, vaultIds: authorizedIds },
     input,
     serviceId: service.id,
     recipientId: service.recipientId,
@@ -234,12 +272,28 @@ export async function generate(
     memories: sources.map((s) => refOnly(s.ref)),
   };
   check(!signal.aborted, 'cancelled');
+  if (override) {
+    // A note or memory read may have outlived a change to the saved model,
+    // even when the receiver itself was not rotated.
+    const latest = await assistant.settings();
+    check(!signal.aborted, 'cancelled');
+    const current = matchingService(latest, service);
+    check(latest.revision === settings.revision && current, 'recipientChanged');
+    check(!modelState(assistant, latest, current, override).issue, 'invalidModelSettings');
+  }
   const cancel = () => {
     void assistant.cancel(request.requestId).catch(() => undefined);
   };
   signal.addEventListener('abort', cancel, { once: true });
   const result = await assistant
     .send(request)
+    .catch((error: unknown) => {
+      if (recipient.endpoint === codexEndpoint && !signal.aborted) {
+        const code = codeOf(error);
+        invalidateAssistant(assistant, code === 'invalidModelSettings' ? undefined : code);
+      }
+      throw error;
+    })
     .finally(() => signal.removeEventListener('abort', cancel));
   check(!signal.aborted, 'cancelled');
   verifyResult(request, result);

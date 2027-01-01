@@ -1,14 +1,22 @@
-import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import type { AssistantApi } from '../assistant';
 import type { Library } from './library';
 import type { ShellTools, ToolProps } from './extensions';
 import { ModelSettings } from './ModelSettings';
+import type { ProviderHandle } from './ProviderList';
 import { Recovery } from './Recovery';
 import { useIndex, useResource, type usePendingBatches } from './resources';
 import { UsagePanel } from './UsagePanel';
-import { Icon, mac, shortcut } from './ui';
+import { composing, Icon, mac, shortcut } from './ui';
 import s from '../App.module.css';
-import { sectionFor, sections, type Section } from './sections';
+import {
+  matchSections,
+  sectionFor,
+  sections,
+  serviceTarget,
+  targetName,
+  type Section,
+} from './sections';
 
 interface SettingsProps {
   section: Section;
@@ -21,10 +29,158 @@ interface SettingsProps {
   recoverRename?: (batchId: string) => void;
   state: ReturnType<Library['snapshot']>;
   openVault: (mode: 'new' | 'open') => Promise<void>;
-  newChat: () => void;
-  globalSearch: () => void;
-  goHome: () => void;
-  goSchedule: () => void;
+  searchRef: RefObject<HTMLInputElement | null>;
+  onBusyChange: (busy: boolean) => void;
+}
+
+function SettingsSearch({
+  searchRef,
+  available,
+  select,
+  busy,
+}: Pick<SettingsProps, 'searchRef' | 'busy'> & {
+  available: Section[];
+  select: (key: Section, query: string) => void;
+}) {
+  const listId = useId();
+  const previous = useRef<HTMLElement | null>(null);
+  const [query, setQuery] = useState('');
+  const [index, setIndex] = useState(0);
+  const [ime, setIme] = useState(false);
+  const show = !busy && !ime && !!query.trim();
+  const results = show ? matchSections(available, query) : [];
+  const target = results.includes('services') && serviceTarget(query);
+  const active = results[index] ?? results[0];
+  const currentId = active && listId + active;
+
+  useLayoutEffect(() => {
+    if (currentId) document.getElementById(currentId)?.scrollIntoView?.({ block: 'nearest' });
+  }, [currentId]);
+
+  function clear() {
+    setQuery('');
+    searchRef.current?.focus();
+  }
+  function choose(key: Section) {
+    if (busy) return;
+    setQuery('');
+    select(key, query);
+  }
+
+  return (
+    <div
+      className={s.settingsSearch}
+      onFocus={(event) => {
+        const from = event.relatedTarget;
+        if (from instanceof HTMLElement && !event.currentTarget.contains(from)) {
+          previous.current = from.closest('form, input, textarea, select') ? from : null;
+        }
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) {
+          previous.current = null;
+          setIme(false);
+          setQuery('');
+        }
+      }}
+      onKeyDown={(event) => {
+        if (busy || ime || composing(event.nativeEvent) || event.defaultPrevented) return;
+        if (event.key === 'Escape') {
+          if (query) clear();
+          else if (previous.current?.isConnected) previous.current.focus();
+          else return;
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (
+          event.target !== searchRef.current ||
+          event.ctrlKey ||
+          event.metaKey ||
+          event.altKey ||
+          event.shiftKey
+        )
+          return;
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          if (active && !event.repeat) choose(active);
+        }
+        if (active && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+          event.preventDefault();
+          const step = event.key === 'ArrowDown' ? 1 : -1;
+          setIndex((index + step + results.length) % results.length);
+        }
+      }}
+    >
+      <Icon name="search" size={16} />
+      <input
+        ref={searchRef}
+        type="search"
+        role="combobox"
+        aria-label="搜索设置"
+        aria-keyshortcuts="Control+k Meta+k"
+        aria-autocomplete="list"
+        aria-expanded={!!active}
+        aria-controls={active ? listId : undefined}
+        aria-activedescendant={currentId}
+        placeholder="搜索设置…"
+        autoComplete="off"
+        spellCheck={false}
+        value={query}
+        disabled={busy}
+        onCompositionStart={() => setIme(true)}
+        onCompositionEnd={() => setIme(false)}
+        onChange={(event) => {
+          setQuery(event.currentTarget.value);
+          setIndex(0);
+        }}
+      />
+      {query ? (
+        <button
+          type="button"
+          className={s.clearSearch}
+          aria-label="清除搜索"
+          disabled={busy}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={clear}
+        >
+          {show && !active ? '清除搜索' : <Icon name="close" size={14} />}
+        </button>
+      ) : (
+        <kbd>{shortcut('K')}</kbd>
+      )}
+      {show &&
+        (active ? (
+          <div
+            id={listId}
+            className={s.matches}
+            role="listbox"
+            aria-label="设置搜索结果"
+            onMouseDown={(event) => event.preventDefault()}
+          >
+            {results.map((key) => (
+              <button
+                type="button"
+                key={key}
+                id={listId + key}
+                role="option"
+                aria-selected={key === active}
+                tabIndex={-1}
+                onClick={() => choose(key)}
+              >
+                <Icon name={sections[key][1]} />
+                {sections[key][0]}
+                {key === 'services' && target && <small> › {targetName(target)}</small>}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className={s.matches} role="status">
+            未找到相关设置
+          </div>
+        ))}
+    </div>
+  );
 }
 
 function General({
@@ -32,7 +188,11 @@ function General({
   state,
   tools,
   service,
-}: Pick<SettingsProps, 'select' | 'state' | 'tools'> & { service: string }) {
+  index,
+}: Pick<SettingsProps, 'select' | 'state' | 'tools'> & {
+  service: string;
+  index: ReturnType<typeof useIndex>;
+}) {
   const { vaults } = state;
   function row(section: Section, icon: string, label: string, description: string, detail: string) {
     return (
@@ -48,8 +208,7 @@ function General({
     );
   }
   return (
-    <>
-      <p className={s.intro}>管理这台电脑上的知识库与使用偏好。</p>
+    <div className={s.settingsList}>
       {row(
         'vaults',
         'vaultRow',
@@ -66,14 +225,15 @@ function General({
           '查看详情',
         )}
       {row('scope', 'list', '整理与对话范围', '本篇对话只读取当前文件和本次对话。', '查看范围')}
+      {row('shortcuts', 'edit', '键盘快捷键', '查看本机的输入、检索与预览按键。', '查看按键')}
+      {row('services', 'chat', '模型服务', '接入本机 AI 助手或自定义 API，设置默认模型。', service)}
       {row(
-        'shortcuts',
-        'edit',
-        '键盘快捷键',
-        '查看本机的输入、检索与预览按键。',
-        mac ? 'macOS' : 'Windows',
+        'usage',
+        'usage',
+        'AI 成本与索引',
+        '查看请求用量、费用估算及本地索引状态。',
+        index.failed || index.status?.error ? '索引异常' : '查看用量',
       )}
-      {row('services', 'chat', '模型服务', '连接自定义 API，设置默认模型。', service)}
       {tools.cleanup &&
         row(
           'attachments',
@@ -83,7 +243,7 @@ function General({
           '查看清单',
         )}
       {row('backup', 'directory', '备份与恢复', '保存本机状态，核对异常写入记录。', '查看记录')}
-    </>
+    </div>
   );
 }
 
@@ -152,9 +312,10 @@ function Vaults({
 
 function Shortcuts() {
   return (
-    <>
+    <div className={s.settingsList}>
       {[
-        ['搜索所有知识库', shortcut('K')],
+        ['工作区内搜索所有知识库', shortcut('K')],
+        ['设置内搜索分类', shortcut('K')],
         ['新对话', shortcut('N')],
         ['设置', shortcut(',')],
         ['保存当前笔记', shortcut('S')],
@@ -171,7 +332,7 @@ function Shortcuts() {
           <kbd>{keys}</kbd>
         </div>
       ))}
-    </>
+    </div>
   );
 }
 
@@ -186,23 +347,44 @@ export function Settings({
   batches,
   recoverRename,
   openVault,
-  newChat,
-  globalSearch,
-  goHome,
-  goSchedule,
+  searchRef,
+  onBusyChange,
 }: SettingsProps) {
   const { api, vaults, openNote, close } = toolProps;
   const models = useResource(useCallback(() => assistant.settings(), [assistant]));
   const [serviceNotice, setServiceNotice] = useState('');
   const index = useIndex(api, state.scanning.length > 0);
-  const [compact, setCompact] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
+  const providers = useRef<ProviderHandle>(null);
+  const target = useRef<ReturnType<typeof serviceTarget>>(undefined);
+  function revealTarget() {
+    if (!target.current || section !== 'services' || !models.value) return;
+    const match = target.current;
+    target.current = undefined;
+    // An asynchronous settings read must not move focus away from a new interaction.
+    if (document.activeElement !== heading.current) return;
+    const effort = match === 'effort' && content.current?.querySelector('select[name=effort]');
+    if (effort instanceof HTMLElement) {
+      effort.focus({ preventScroll: true });
+      effort.scrollIntoView?.({ block: 'nearest' });
+    } else providers.current?.reveal(match === 'effort' ? 'codex' : match);
+  }
+  function focusSection() {
     heading.current?.focus({ preventScroll: true });
     if (content.current) content.current.scrollTop = 0;
-  }, [section]);
-  const sectionsAvailable = (Object.keys(sections) as Section[]).filter(
+    revealTarget();
+  }
+  useLayoutEffect(focusSection, [section]);
+  useLayoutEffect(revealTarget, [models.value]);
+
+  function showSection(key: Section, query = '') {
+    if (busy) return;
+    target.current = key === 'services' ? serviceTarget(query) : undefined;
+    if (key === section) focusSection();
+    else select(key);
+  }
+  const available = (Object.keys(sections) as Section[]).filter(
     (key) => sectionFor(key, tools) === key,
   );
   const Import = tools.import,
@@ -213,62 +395,62 @@ export function Settings({
       ? '读取中…'
       : (models.value.services.find((item) => item.id === models.value!.defaultServiceId)?.name ??
         (models.value.services.length ? '无默认服务' : '未配置'));
-  const indexed =
-    !index.failed &&
-    index.status &&
-    !index.status.pending &&
-    !index.status.error &&
-    !index.rebuilding;
+  const system = mac
+    ? 'macOS'
+    : typeof navigator !== 'undefined' && navigator.platform.startsWith('Win')
+      ? 'Windows'
+      : '';
   return (
-    <div className={s.settings} data-compact={compact}>
+    <div
+      className={s.settings}
+      data-settings={section}
+      aria-busy={busy}
+      onChangeCapture={(event) => {
+        // The flag leaves with the form on save/cancel. No input values are copied.
+        if (section === 'services' && event.target instanceof Element)
+          event.target.closest('form')?.setAttribute('data-settings-draft', '');
+      }}
+    >
       <header className={s.toolbar} inert={busy}>
-        {mac && (
-          <div className={s.brand}>
-            <Icon name="logo" size={17} />
-            <strong>LifeDesk</strong>
-            <span>知行空间</span>
-          </div>
-        )}
-        <button className={s.icon} aria-label="切换设置导航" onClick={() => setCompact((v) => !v)}>
-          <Icon name={mac ? 'directory' : 'menu'} size={16} />
-        </button>
-        <nav className={s.switcher} aria-label="主视图">
-          <button onClick={goHome}>
-            <Icon name="vault" size={14} />
-            知识库
-          </button>
-          <button onClick={goSchedule}>
-            <Icon name="calendar" size={14} />
-            日程
-          </button>
-        </nav>
-        <button className={s.searchBar} aria-label="搜索所有知识库" onClick={globalSearch}>
-          <Icon name="search" size={14} />
-          <span>搜索所有知识库</span>
-          <kbd>{shortcut('K')}</kbd>
-        </button>
-        <button aria-label="通用设置" onClick={() => select('general')}>
-          <Icon name="settings" size={16} />
-        </button>
-        <button className={s.new} aria-label="记下新知识" onClick={newChat}>
-          <Icon name="new" size={14} />
-          <span>记下新知识</span>
-          <kbd>{shortcut('N')}</kbd>
+        <div className={s.settingsTitle}>
+          <strong>设置</strong>
+          {system && <small>{system}</small>}
+        </div>
+        <select
+          className={s.mobile}
+          disabled={busy}
+          aria-label="设置分类"
+          value={section}
+          onChange={(event) => showSection(sectionFor(event.currentTarget.value, tools))}
+        >
+          {available.map((key) => (
+            <option key={key} value={key}>
+              {sections[key][0]}
+            </option>
+          ))}
+        </select>
+        <SettingsSearch {...{ searchRef, available, busy }} select={showSection} />
+        <button
+          className={s.leaveSettings}
+          onClick={close}
+          disabled={busy}
+          aria-label="关闭设置"
+          title="返回工作区"
+        >
+          <Icon name="back" size={16} />
+          <span>返回</span>
+          <Icon name="close" size={16} />
         </button>
       </header>
       <div className={s.panes}>
         <nav className={s.sidebar} aria-label="设置导航" inert={busy}>
-          <h2>
-            <Icon name="settings" size={18} />
-            设置
-          </h2>
-          {sectionsAvailable.map((key) => (
+          {available.map((key) => (
             <button
               key={key}
-              title={sections[key][0]}
+              disabled={busy}
               aria-label={sections[key][0]}
               aria-current={key === section ? 'page' : undefined}
-              onClick={() => select(key)}
+              onClick={() => showSection(key)}
             >
               <Icon
                 name={
@@ -279,94 +461,54 @@ export function Settings({
               <span>{sections[key][0]}</span>
             </button>
           ))}
-          <button className={s.back} onClick={goHome} aria-label="返回知识库">
-            <Icon name="back" size={14} />
-            <span>返回知识库</span>
-          </button>
         </nav>
         <div className={s.content} ref={content}>
-          <div className={s.heading}>
-            <h1 ref={heading} tabIndex={-1}>
+          <div className={s.settingsPanel}>
+            <h1 ref={heading} data-initial="" tabIndex={-1}>
               {sections[section][0]}
             </h1>
-            <select
-              className={s.mobile}
-              disabled={busy}
-              aria-label="设置分类"
-              value={section}
-              onChange={(e) => select(sectionFor(e.target.value, tools))}
-            >
-              {sectionsAvailable.map((key) => (
-                <option key={key} value={key}>
-                  {sections[key][0]}
-                </option>
-              ))}
-            </select>
-            <button className={s.icon} onClick={close} disabled={busy} aria-label="关闭设置">
-              <Icon name="close" size={14} />
-            </button>
-          </div>
-          {section === 'general' && <General {...{ state, tools, select, service }} />}
-          {section === 'vaults' && <Vaults {...{ state, toolProps, openVault, select, tools }} />}
-          {section === 'shortcuts' && <Shortcuts />}
-          {section === 'import' && Import && <Import {...toolProps} />}
-          {section === 'attachments' && Cleanup && <Cleanup {...toolProps} />}
-          {serviceNotice && (section === 'scope' || section === 'services') && (
-            <p role="alert" className={s.notice}>
-              {serviceNotice}
-            </p>
-          )}
-          {(section === 'scope' || section === 'services') &&
-            (models.value ? (
-              <ModelSettings
-                key={section}
-                assistant={assistant}
-                settings={models.value}
-                vaults={vaults}
-                scope={section === 'scope'}
-                reload={(message = '') => {
-                  setServiceNotice(message);
-                  models.reload();
-                }}
-                select={select}
-              />
-            ) : models.failed ? (
-              <p role="alert">
-                无法读取模型服务。<button onClick={models.reload}>重试</button>
+            {section === 'general' && <General {...{ state, tools, select, service, index }} />}
+            {section === 'vaults' && <Vaults {...{ state, toolProps, openVault, select, tools }} />}
+            {section === 'shortcuts' && <Shortcuts />}
+            {section === 'import' && Import && <Import {...toolProps} />}
+            {section === 'attachments' && Cleanup && <Cleanup {...toolProps} />}
+            {serviceNotice && (section === 'scope' || section === 'services') && (
+              <p role="alert" className={s.notice}>
+                {serviceNotice}
               </p>
-            ) : (
-              <p>读取中…</p>
-            ))}
-          {section === 'usage' && <UsagePanel {...{ assistant, index }} settings={models.value} />}
-          {section === 'backup' && (
-            <Recovery {...{ api, vaults, openNote, batches, recoverRename }} />
-          )}
+            )}
+            {(section === 'scope' || section === 'services') &&
+              (models.value ? (
+                <ModelSettings
+                  ref={providers}
+                  key={section}
+                  assistant={assistant}
+                  onBusyChange={onBusyChange}
+                  settings={models.value}
+                  vaults={vaults}
+                  scope={section === 'scope'}
+                  reload={(message = '') => {
+                    setServiceNotice(message);
+                    models.reload();
+                  }}
+                  select={select}
+                />
+              ) : models.failed ? (
+                <p role="alert">
+                  无法读取模型服务。<button onClick={models.reload}>重试</button>
+                </p>
+              ) : (
+                <p>读取中…</p>
+              ))}
+            {section === 'usage' && (
+              <UsagePanel {...{ assistant, index }} settings={models.value} />
+            )}
+            {section === 'backup' && (
+              <Recovery {...{ api, vaults, openNote, batches, recoverRename }} />
+            )}
+          </div>
         </div>
       </div>
-      <footer className={s.status} inert={busy}>
-        {indexed ? (
-          <>
-            <Icon name="status" size={6} />
-            本地索引正常
-          </>
-        ) : (
-          <button className={s.link} onClick={() => select('usage')}>
-            {index.failed || index.status?.error ? '索引异常' : '查看本地索引'}
-          </button>
-        )}
-        <span>{vaults.length} 个知识库</span>
-        {!state.scanning.length && !state.unavailable.length && (
-          <>
-            {' '}
-            ·{' '}
-            <span>
-              {vaults.reduce((n, v) => n + (state.catalogs[v.id]?.notes.length ?? 0), 0)} 篇
-            </span>
-          </>
-        )}
-        <span>仅本地</span>
-        <span>UTF-8　·　Markdown</span>
-      </footer>
     </div>
   );
 }

@@ -33,6 +33,7 @@ const fixture: ScheduleData = {
 };
 const finish = { type: 'complete' as const, id: '3', at };
 const move = { type: 'move' as const, id: '4', to: 1 };
+const reschedule = { type: 'reschedule' as const, id: '1', date: '2027-01-03' };
 
 function device() {
   const disk = {
@@ -119,6 +120,109 @@ it('never projects an unconfirmed undo, keeps the last good progress and support
   expect(disk.value).toEqual(fixture);
   expect(await store.undo()).toBe(false);
 });
+
+it('waits for a single date write, ignores a same-day drop and can undo to the exact original date', async () => {
+  const { disk, store } = device();
+  await store.refresh();
+  const before = store.snapshot().data!;
+  let release!: () => void;
+  disk.delay = new Promise<void>((resolve) => (release = resolve));
+  const saving = store.commit(reschedule, before);
+  const closing = store.flush();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(store.snapshot().data).toBe(before);
+  expect(store.snapshot().saving).toBe(true);
+  expect(disk.writes).toBe(0);
+  release();
+  expect(await saving).toBe(true);
+  expect(await closing).toBe(true);
+  const moved = store.snapshot().data!;
+  expect(moved.plans[1]).toEqual({ ...fixture.plans[1], date: reschedule.date });
+  expect(store.snapshot().undo?.action).toEqual({ ...reschedule, date: fixture.plans[1].date });
+  await store.commit(reschedule, moved);
+  expect(disk.writes).toBe(1);
+  expect(store.snapshot().data).toBe(moved);
+  disk.writeError = true;
+  expect(await store.undo()).toBe(false);
+  expect(await store.flush()).toBe(false);
+  expect(store.snapshot().data).toBe(moved);
+  disk.writeError = false;
+  expect(await store.undo()).toBe(true);
+  expect(disk.value).toEqual(fixture);
+  expect(disk.writes).toBe(2);
+  expect(store.snapshot().undo).toBeNull();
+});
+
+it('checks the drag snapshot and the disk revision for both rescheduling and undo', async () => {
+  const { disk, store } = device();
+  await store.refresh();
+  const before = store.snapshot().data!;
+  disk.writeError = true;
+  expect(await store.commit(reschedule, before)).toBe(false);
+  expect(store.snapshot().data).toBe(before);
+  expect(store.snapshot().undo).toBeNull();
+  expect(await store.flush()).toBe(false);
+  disk.writeError = false;
+  const external = { ...fixture, plans: fixture.plans.slice(1) };
+  disk.value = external;
+  expect(await store.commit(reschedule, before)).toBe(false);
+  expect(store.snapshot().error?.kind).toBe('read');
+  expect(disk.writes).toBe(0);
+  await store.refresh();
+  expect(await store.commit(reschedule, before)).toBe(false);
+  expect(disk.value).toEqual(external);
+  expect(await store.commit(reschedule, store.snapshot().data!)).toBe(true);
+  disk.value = fixture;
+  expect(await store.undo()).toBe(false);
+  expect(disk.writes).toBe(1);
+  expect(disk.value).toEqual(fixture);
+  expect(store.snapshot().error?.kind).toBe('read');
+  expect(await store.flush()).toBe(false);
+});
+
+it.each([true, false])(
+  'flush covers rapid toggles of one leaf and stops on failure (fail=%s)',
+  async (fail) => {
+    const { disk, store, api } = device();
+    await store.refresh();
+    const base = store.snapshot().data!;
+    let release!: () => void;
+    disk.delay = new Promise<void>((resolve) => (release = resolve));
+    const put = api.put;
+    let calls = 0;
+    api.put = async (...args) => {
+      calls++;
+      await disk.delay;
+      if (fail && calls === 1) throw Error();
+      return put(...args);
+    };
+    store.toggle('3', base);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls).toBe(1);
+    const closing = store.flush();
+    store.toggle('4', base);
+    store.toggle('3', base);
+    expect(store.snapshot().data).toBe(base);
+    release();
+    expect(await closing).toBe(!fail);
+    expect(calls).toBe(fail ? 1 : 2);
+    expect(disk.value).toEqual(fixture);
+    expect(store.snapshot().data).toEqual(fixture);
+    expect(store.snapshot().saving).toBe(false);
+    if (fail) {
+      expect(store.snapshot().error?.kind).toBe('save');
+      store.dismiss();
+      store.toggle('3', base);
+      expect(await store.flush()).toBe(true);
+      expect(calls).toBe(2);
+      expect(store.snapshot().data?.plans[3].completedAt).toBeTruthy();
+    } else {
+      expect(store.snapshot().error).toBeNull();
+      expect(await store.undo()).toBe(true);
+      expect(store.snapshot().data?.plans[3].completedAt).toBeTruthy();
+    }
+  },
+);
 
 it('returns to original order on failure and permits a deliberate dismissal', async () => {
   const { disk, store } = device();

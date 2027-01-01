@@ -207,9 +207,22 @@ impl<'a> Verification<'a> {
         settings: &Settings,
     ) -> Result<Self> {
         let scope = &request.scope;
-        let single = selected(scope)?;
         let origin = scope.vault_id.as_deref();
+        let choice = scope.selected_service_id.as_deref();
+        if let Some(id) = choice {
+            if id != request.service_id
+                || !matches!(request.purpose, Purpose::Answer | Purpose::Organize)
+                || origin.is_some()
+                || scope.doc_id.is_some()
+                || scope.full_document
+            {
+                return Err(Error::PERMISSION_DENIED);
+            }
+        }
+        let single = selected(scope)?;
         let vaults = assistant.store.vaults()?;
+        // An explicit home recipient replaces only the default answer route.
+        // Vault grants and receipt identities still come from native storage.
         let allowed: HashSet<&str> = scope
             .vault_ids
             .iter()
@@ -224,6 +237,7 @@ impl<'a> Verification<'a> {
         // An explicit additional answer may come from a different vault's service.
         // The originating vault grants no access to that recipient.
         let authorized = match request.purpose {
+            Purpose::Answer if choice.is_some() => true,
             Purpose::Append => {
                 single.is_none() && (origin.is_none() || (routed.is_some() && !allowed.is_empty()))
             }
@@ -237,7 +251,17 @@ impl<'a> Verification<'a> {
         let scope_key = format!("assistant.scope.{}", digest(&scope.conversation_id));
         let value = serde_json::to_value(&single).map_err(|_| Error::STATE)?;
         match assistant.store.get(Area::Preferences, &scope_key)? {
+            // Older versions stored null for both home and vault chats. Mark
+            // known vault chats so dropping vaultId cannot enable manual choice.
+            Some(Value::String(bound)) => {
+                if single.is_some() || choice.is_some() || origin.is_some_and(|id| id != bound) {
+                    return Err(Error::PERMISSION_DENIED);
+                }
+            }
             Some(previous) if previous != value => return Err(Error::PERMISSION_DENIED),
+            None | Some(Value::Null) if single.is_none() && origin.is_some() => assistant
+                .store
+                .put(Area::Preferences, &scope_key, &json!(origin))?,
             None => assistant.store.put(Area::Preferences, &scope_key, &value)?,
             _ => (),
         }

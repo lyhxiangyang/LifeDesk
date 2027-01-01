@@ -183,12 +183,12 @@
 .add img {
   position: absolute;
   top: var(--cell-top);
-  right: 8px;
   height: 22px;
   line-height: 22px;
   pointer-events: none;
 }
 .lunar {
+  right: 8px;
   color: #6b726d;
   font-size: 11px;
 }
@@ -207,14 +207,13 @@
   scale: 1;
 }
 .add img {
+  left: 32px;
   opacity: 0;
   width: 20px;
+  transition: opacity 120ms ease-out;
 }
-.cell:is(:hover, :focus-within) .add img {
+.cell:is(:hover, :focus-within, [data-selected]) .add img {
   opacity: 1;
-}
-.cell:is(:hover, :focus-within) .lunar {
-  opacity: 0;
 }
 .entry {
   position: relative;
@@ -245,15 +244,18 @@
 .check span {
   box-sizing: border-box;
   display: grid;
-  place-items: center;
-  width: 13px;
-  height: 13px;
-  border: 1px solid #81958f;
+  place-content: center;
+  width: 12px;
+  height: 12px;
+  border: 1px solid #788d86;
   border-radius: 50%;
 }
+.entry:is(:hover, :focus-within) .check span {
+  border-color: var(--teal);
+}
 .check[aria-checked='true'] span {
-  background: #588d81;
-  border: 0;
+  background: var(--teal);
+  border-color: var(--teal);
 }
 .entry .edit {
   flex: 1;
@@ -264,10 +266,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.entry[data-done] .title {
-  color: #6b726d;
-  text-decoration: line-through;
 }
 .context,
 .progress {
@@ -395,6 +393,134 @@
   overflow: visible;
 }
 
+.month .entry[data-lift] {
+  background: #f4f6f5;
+  opacity: 0.28;
+}
+.month .entry[data-lift] button,
+.month .grid[data-dragging] {
+  cursor: grabbing;
+}
+.grid[data-dragging] .cell > * {
+  pointer-events: none;
+}
+.grid[data-dragging] .add img {
+  opacity: 0;
+}
+.cell[data-drop] {
+  background: #ebf4f1;
+  box-shadow: none;
+  outline: 1.5px dashed var(--teal);
+  outline-offset: -2px;
+}
+.drag,
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  color: #1f2321;
+  font:
+    13px/1.46 'Noto Sans SC',
+    'PingFang SC',
+    'Microsoft YaHei',
+    system-ui,
+    sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.drag {
+  inset: 0 auto auto 0;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 8px;
+  line-height: 22px;
+  pointer-events: none;
+  white-space: nowrap;
+  will-change: transform;
+  background: white;
+  border: 1px solid #cfe3dc;
+  border-radius: 6px;
+  box-shadow: 0 6px 16px rgb(24 34 30 / 12%);
+}
+.drag span:first-child {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.drag [data-done='true'] {
+  text-decoration: line-through;
+  color: #596966;
+}
+.drag span:last-child:not(:empty) {
+  position: absolute;
+  padding: 0 7px;
+  background: #ebf4f1;
+  color: #1f6e5c;
+  font-size: 11px;
+  border-radius: 6px;
+  box-shadow: 0 1px 5px #14382820;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .drag {
+    --lift: 1.02;
+  }
+}
+.menu {
+  position: absolute;
+  box-sizing: border-box;
+  width: min(184px, 100vw - 12px);
+  max-height: calc(100vh - 12px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px;
+  background: white;
+  border: 1px solid #e4e2da;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(20 28 25 / 12%);
+}
+.menu time {
+  display: block;
+  color: #646d68;
+  font-size: 11.5px;
+  padding: 0 9px;
+  line-height: 28px;
+  border-bottom: 1px solid #efece6;
+  margin-bottom: 3px;
+}
+.menu [role='separator'] {
+  border-top: 1px solid #efece6;
+  margin: 3px 0;
+}
+.menu button {
+  display: block;
+  width: 100%;
+  height: 32px;
+  border: 0;
+  border-radius: 5px;
+  padding: 0 9px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.menu button[data-danger] {
+  color: #b4433c;
+}
+.menu button:disabled {
+  color: #8b928e;
+  cursor: default;
+}
+.menu button:enabled:is(:hover, :focus-visible),
+.menu[data-keyboard] button:focus {
+  background: #f2f7f5;
+}
+.menu button:focus-visible,
+.menu[data-keyboard] button:focus {
+  outline: 2px solid #1f6e5c;
+  outline-offset: -2px;
+}
+
 @media (max-width: 760px) {
   .controls {
     gap: 6px;
@@ -413,12 +539,19 @@
     width: 40px;
   }
 }
-@media (hover: hover) {
-  .cell .entry:not(:hover, :focus-within) .check[aria-checked='false'] span {
-    opacity: 0;
+@media (prefers-reduced-motion: reduce) {
+  .add img {
+    transition: none;
   }
 }
 @media (forced-colors: active) {
+  .cell[data-drop],
+  .menu,
+  .menu button:focus-visible,
+  .menu[data-keyboard] button:focus {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
   .cell[data-selected],
   .date[aria-current='date'] time {
     outline: 1px solid Highlight;

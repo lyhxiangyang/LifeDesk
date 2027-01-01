@@ -1,4 +1,5 @@
 import {
+  matchingService,
   resolveService,
   type AssistantRequest,
   type AssistantResult,
@@ -7,7 +8,10 @@ import {
   type Service,
   type Settings,
 } from '../assistant';
+import { choiceFields, modelState } from '../assistant/choice';
+import { assistantErrors } from '../assistant/errors';
 import type { SearchHit } from '../bridge';
+import { inspectReference, refOnly, sameRef } from '../organize/memory';
 import type { Host, Thread, Turn, Source } from './types';
 import { inScope } from './types';
 
@@ -41,18 +45,73 @@ export function currentNote(host: Host, source: Source) {
     return host.note.info;
   return catalog?.notes.find((n) => n.vaultId === source.vaultId && n.id === source.docId);
 }
+export function disabledScope(settings: Settings | null, thread: Thread, host: Host) {
+  const ids = thread.scope.vaultId ? [thread.scope.vaultId] : selectedIds(thread, host);
+  return (
+    ids.length > 0 &&
+    ids.every((id) => settings?.bindings.some((b) => b.vaultId === id && b.mode === 'disabled'))
+  );
+}
+
 export function serviceFor(settings: Settings | null, thread: Thread, host: Host) {
   if (
     !settings ||
+    disabledScope(settings, thread, host) ||
     (thread.scope.vaultId && !host.vaults.some((v) => v.id === thread.scope.vaultId))
   )
     return null;
+  if (thread.selection) {
+    if (thread.scope.vaultId !== null || thread.scope.docId !== null || 'note' in host) return null;
+    return matchingService(settings, thread.selection);
+  }
   return resolveService(settings, thread.scope.vaultId);
 }
 
-function mayUse(settings: Settings, service: Service, id: string) {
+export function chatModel(settings: Settings | null, thread: Thread, host: Host) {
+  const service = serviceFor(settings, thread, host);
+  const state = modelState(host.assistant, settings, service, thread.modelOverride);
+  const last = thread.turns.at(-1);
+  const rejected = last?.rejectedModel;
+  const unchanged =
+    last &&
+    rejected &&
+    state.active &&
+    service &&
+    last.serviceId === service?.id &&
+    last.recipientId === service.recipientId &&
+    rejected.model === state.active.model &&
+    rejected.effort === (state.active.effort ?? null);
+  return {
+    ...state,
+    service,
+    issue: state.issue || (unchanged ? assistantErrors.invalidModelSettings : ''),
+  };
+}
+
+export function mayUse(settings: Settings, service: Service, id: string) {
   const target = resolveService(settings, id);
   return target?.id === service.id && target.recipientId === service.recipientId;
+}
+
+// Keep the original references on the draft. Filter both the outbound IDs and
+// any answers derived from them against the actual recipient at send time.
+export async function authorizedContext(thread: Thread, host: Host, settings: Settings) {
+  if (!thread.references.length) return thread;
+  const service = serviceFor(settings, thread, host);
+  if (!service || 'note' in host) return { ...thread, references: [] };
+  const ids = selectedIds(thread, host).filter((id) => mayUse(settings, service, id));
+  const references = [];
+  for (const ref of thread.references) {
+    const live = await inspectReference(host.api, ref, settings).catch(() => null);
+    if (
+      live &&
+      sameRef(live.current, ref) &&
+      live.item.recipientId === service.recipientId &&
+      live.item.sourceVaults.every((id) => ids.includes(id))
+    )
+      references.push(ref);
+  }
+  return { ...thread, references };
 }
 
 // Reconstruct only original, successful pairs. A dependent answer must also
@@ -99,7 +158,11 @@ export function historyFor(
 
 export function appendOptions(thread: Thread, host: Host, settings: Settings | null, turn: Turn) {
   if (!settings || 'note' in host || turn.appendTo || turn.state !== 'complete') return [];
-  if (thread.scope.vaultId && !serviceFor(settings, thread, host)) return [];
+  if (
+    disabledScope(settings, thread, host) ||
+    ((thread.scope.vaultId || thread.selection) && !serviceFor(settings, thread, host))
+  )
+    return [];
   const ids = selectedIds(thread, host);
   const choices = new Map<string, Service>();
   for (const n of turn.local) {
@@ -235,7 +298,9 @@ export async function prepare(
 ): Promise<Plan> {
   if (outdated(thread, host)) throw { code: 'staleNote' };
   const service = append?.service ?? serviceFor(settings, thread, host);
-  if (!service || service.recipientId !== turn.recipientId) throw { code: 'unconfigured' };
+  if (!service || service.id !== turn.serviceId || service.recipientId !== turn.recipientId)
+    throw { code: 'unconfigured' };
+  if (!append && chatModel(settings, thread, host).issue) throw { code: 'invalidModelSettings' };
   if (
     append &&
     (!thread.turns.includes(append.turn) ||
@@ -260,11 +325,9 @@ export async function prepare(
         )),
   );
   if (('note' in host || append) && !candidates.length) throw { code: 'permissionDenied' };
-  const history = append ? [] : boundedHistory(historyFor(thread, host, settings));
-  const memories =
-    append || 'note' in host
-      ? []
-      : thread.references.map(({ memoryId, itemId, version }) => ({ memoryId, itemId, version }));
+  const authorized = append ? null : await authorizedContext(thread, host, settings);
+  const history = authorized ? boundedHistory(historyFor(authorized, host, settings)) : [];
+  const memories = authorized?.references.map(refOnly) ?? [];
   const { conversationId, vaultId, docId } = thread.scope;
   return {
     request: {
@@ -272,7 +335,14 @@ export async function prepare(
       serviceId: service.id,
       recipientId: service.recipientId,
       purpose: append ? 'append' : 'answer',
-      scope: { conversationId, vaultId, docId, vaultIds: ids },
+      ...(!append && choiceFields(thread.modelOverride)),
+      scope: {
+        conversationId,
+        vaultId,
+        docId,
+        vaultIds: ids,
+        ...(!append && thread.selection && { selectedServiceId: service.id }),
+      },
       input: turn.question.text,
       notes: candidates.map(ref),
       history,
@@ -281,7 +351,9 @@ export async function prepare(
     local: append ? [] : all.filter((n) => !candidates.includes(n)),
     candidates,
     excluded:
-      !append && thread.turns.filter((t) => t.state === 'complete').length * 2 > history.length,
+      !append &&
+      (thread.turns.filter((t) => t.state === 'complete').length * 2 > history.length ||
+        thread.references.length > memories.length),
   };
 }
 

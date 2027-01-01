@@ -1,19 +1,18 @@
 import type { Binding, Routing, Service, Settings, Usage } from '../assistant';
+import { codexEndpoint } from '../assistant/endpoints';
+import { serviceDetails } from '../assistant/labels';
+export { validEndpoint } from '../assistant/endpoints';
 
-export function validEndpoint(text: string) {
-  try {
-    const url = new URL(text);
-    return (
-      /^https:\/\/[^/]+\//i.test(text) &&
-      !/[?#\s\\]/.test(text) &&
-      !url.username &&
-      !url.password &&
-      url.pathname !== '/' &&
-      !text.split('/')[2].includes('@')
-    );
-  } catch {
-    return false;
-  }
+// Only abbreviate Codex's fixed-format account tags. Keep enough of the suffix
+// to distinguish the detected login from every configured account.
+export function codexAccount(account: string, services: Service[], detected?: string) {
+  if (!/^ChatGPT · [\da-f]{24}$/i.test(account)) return account;
+  const accounts = services.filter((s) => s.endpoint === codexEndpoint).map((s) => s.account);
+  if (detected) accounts.push(detected);
+  let length = 6;
+  while (length < 24 && accounts.some((a) => a !== account && a.endsWith(account.slice(-length))))
+    length++;
+  return length < 24 ? 'ChatGPT · …' + account.slice(-length) : account;
 }
 
 export function routingFor(settings: Settings, vaultId: string | null, choice: string): Routing {
@@ -28,7 +27,8 @@ export function routingFor(settings: Settings, vaultId: string | null, choice: s
 }
 
 export function receiver(service: Service) {
-  return [service.name, service.account, service.model, service.endpoint].join(' · ');
+  const { name, account, model, endpoint } = serviceDetails(service, []);
+  return [name, account, model, endpoint].join(' · ');
 }
 
 export function cost(usage: Usage) {

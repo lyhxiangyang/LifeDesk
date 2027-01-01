@@ -1,4 +1,5 @@
 import type { DesktopApi } from '../bridge';
+import { displayDay } from './calendar';
 import {
   change,
   emptySchedule,
@@ -9,10 +10,11 @@ import {
 } from './model';
 
 type Storage = Pick<DesktopApi, 'get' | 'put'>;
-type Undo = { action: Extract<Change, { type: 'complete' }>; label: string };
+type Undo = { action: Extract<Change, { type: 'complete' | 'reschedule' }>; label: string };
 interface Snapshot {
   data: ScheduleData | null;
   saving: boolean;
+  toggling: string | null;
   error: { message: string; kind: 'save' | 'read'; blocksClose: boolean } | null;
   undo: Undo | null;
 }
@@ -37,11 +39,12 @@ export async function flushSchedule(api: DesktopApi): Promise<boolean> {
 }
 
 class ScheduleStore {
-  private state: Snapshot = { data: null, saving: false, error: null, undo: null };
+  private state: Snapshot = { data: null, saving: false, toggling: null, error: null, undo: null };
   private listeners = new Set<() => void>();
   private tail: Promise<unknown> = Promise.resolve();
   private stored = false;
   private pending = 0;
+  private toggles = 0;
   private drafts = new Set<symbol>();
   private destination: { projectId: string | null } | null = null;
 
@@ -140,49 +143,93 @@ class ScheduleStore {
   };
 
   commit(action: Change, expected?: ScheduleData, undoing = false) {
+    return this.queueWrite(action, expected, undoing);
+  }
+
+  // Only another gesture on the same leaf may join the in-flight write.
+  toggle(id: string, expected: ScheduleData) {
+    if (this.state.error?.kind === 'read' || this.state.data !== expected) return;
+    if (this.state.saving) {
+      if (this.state.toggling === id) this.toggles++;
+      return;
+    }
+    this.toggles = 1;
+    void this.queueWrite({ type: 'toggle', id }, expected, false);
+  }
+
+  private queueWrite(
+    action: Change | { type: 'toggle'; id: string },
+    expected: ScheduleData | undefined,
+    undoing: boolean,
+  ) {
     this.pending++;
-    this.update({ saving: true });
+    this.update({ saving: true, toggling: action.type === 'toggle' ? action.id : null });
     return this.enqueue(async () => {
-      const { data, error } = this.state;
-      let checking = false;
       try {
-        if (!data || error?.kind === 'read') return false;
-        if (expected && expected !== data) throw new ScheduleError(changed);
-        const next = change(data, action);
-        let undo: Undo | null = null;
-        if (action.type === 'complete' && !undoing) {
-          const before = data.plans.find((p) => p.id === action.id)!;
-          undo = {
-            action: { ...action, at: before.completedAt },
-            label: action.at ? '已完成' : '已重开',
-          };
+        if (action.type !== 'toggle') return await this.write(action, expected, undoing);
+        // Keep all reversals inside this queue slot so flush waits and failures stop the chain.
+        const { id } = action;
+        while (this.toggles > 0) {
+          this.toggles--;
+          const done = expected?.plans.find((plan) => plan.id === id)?.completedAt;
+          const at = done ? null : new Date().toISOString();
+          if (!(await this.write({ type: 'complete', id, at }, expected, false))) return false;
+          expected = this.state.data!;
         }
-        // Verify the local snapshot before replacing the single atomic document.
-        checking = true;
-        const disk = await this.read();
-        if (JSON.stringify(disk) !== JSON.stringify(data)) throw new ScheduleError(changed);
-        checking = false;
-        await this.api.put('schedule', key, next);
-        this.stored = true;
-        this.update({ data: next, error: null, undo });
         return true;
-      } catch (error) {
-        const message =
-          error instanceof ScheduleError
-            ? error.message
-            : checking
-              ? invalid
-              : (action.type === 'move'
-                  ? '排序保存失败，已恢复原顺序。'
-                  : undoing
-                    ? '撤销失败，已保留原进度。'
-                    : '保存失败，原日程未更改。') + '请检查本机存储后重试。';
-        this.update({ error: { kind: checking ? 'read' : 'save', message, blocksClose: true } });
-        return false;
       } finally {
         this.pending--;
-        this.update({ saving: this.pending > 0 });
+        this.update({ saving: this.pending > 0, toggling: null });
       }
     });
+  }
+
+  private async write(action: Change, expected: ScheduleData | undefined, undoing: boolean) {
+    const { data, error } = this.state;
+    let checking = false;
+    try {
+      if (!data || error?.kind === 'read') return false;
+      if (expected && expected !== data) throw new ScheduleError(changed);
+      const next = change(data, action);
+      if (next === data) return true;
+      let undo: Undo | null = null;
+      if (!undoing && (action.type === 'complete' || action.type === 'reschedule')) {
+        const before = data.plans.find((p) => p.id === action.id)!;
+        undo =
+          action.type === 'reschedule'
+            ? {
+                action: { ...action, date: before.date },
+                label:
+                  '已移至 ' +
+                  displayDay(action.date, action.date.slice(0, 4) !== before.date.slice(0, 4)),
+              }
+            : {
+                action: { ...action, at: before.completedAt },
+                label: action.at ? '已完成' : '已重开',
+              };
+      }
+      // Verify the local snapshot before replacing the single atomic document.
+      checking = true;
+      const disk = await this.read();
+      if (JSON.stringify(disk) !== JSON.stringify(data)) throw new ScheduleError(changed);
+      checking = false;
+      await this.api.put('schedule', key, next);
+      this.stored = true;
+      this.update({ data: next, error: null, undo });
+      return true;
+    } catch (error) {
+      const message =
+        error instanceof ScheduleError
+          ? error.message
+          : checking
+            ? invalid
+            : (action.type === 'move'
+                ? '排序保存失败，已恢复原顺序。'
+                : undoing
+                  ? '撤销失败，原日程未更改。'
+                  : '保存失败，原日程未更改。') + '请检查本机存储后重试。';
+      this.update({ error: { kind: checking ? 'read' : 'save', message, blocksClose: true } });
+      return false;
+    }
   }
 }

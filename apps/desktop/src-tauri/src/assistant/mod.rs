@@ -1,8 +1,8 @@
 //! Commands for the local main webview. The renderer never receives a Vault,
 //! a credential handle, an HTTP client or access to the protected state areas.
 use lifedesk_assistant::{
-    Area, Assistant, AssistantError, AssistantRequest, AssistantResult, Delta, Result, Routing,
-    SaveService, Service, Settings, Snapshot, Storage, Usage,
+    Area, Assistant, AssistantError, AssistantRequest, AssistantResult, CodexLimits, Delta,
+    LocalAgent, Result, Routing, SaveService, Service, Settings, Snapshot, Storage, Usage,
 };
 use lifedesk_vault::{StateArea, Vault};
 use serde_json::Value;
@@ -107,6 +107,24 @@ async fn background<T: Send + 'static>(
 }
 
 #[tauri::command]
+pub async fn assistant_discover<R: Runtime>(
+    window: WebviewWindow<R>,
+    state: State<'_, AssistantState>,
+) -> Result<Vec<LocalAgent>> {
+    let client = state.client(&window)?;
+    background(move || Ok(client.discover())).await
+}
+
+#[tauri::command]
+pub async fn assistant_codex_limits<R: Runtime>(
+    window: WebviewWindow<R>,
+    state: State<'_, AssistantState>,
+) -> Result<CodexLimits> {
+    let client = state.client(&window)?;
+    background(move || client.codex_limits()).await
+}
+
+#[tauri::command]
 pub async fn assistant_settings<R: Runtime>(
     window: WebviewWindow<R>,
     state: State<'_, AssistantState>,
@@ -208,6 +226,49 @@ mod tests {
         fs,
         time::{SystemTime, UNIX_EPOCH},
     };
+
+    #[test]
+    fn legacy_settings_reopen_with_an_optional_effort_in_the_same_vault() {
+        let root = tempfile::tempdir().unwrap();
+        let open = || Arc::new(Vault::open(root.path().join("state")).unwrap());
+        let key = "assistant.settings.v1";
+        let id = "765cb69b-1d6c-4f96-a978-19c21f39d836";
+        let old = json!({
+            "revision":"v1", "defaultServiceId":id, "bindings":[],
+            "services":[{
+                "id":id, "recipientId":"0b96331b-35a6-40d8-a345-e10933c121b0",
+                "name":"虚构服务", "account":"fixture", "model":"deepseek-flash",
+                "endpoint":"https://api.deepseek.com/chat/completions", "stream":false, "price":null
+            }]
+        });
+        open()
+            .put_json(
+                StateArea::Preferences,
+                key,
+                &json!({"settings":old, "retired":[]}),
+            )
+            .unwrap();
+        let original = AssistantState::new(open()).0.settings().unwrap();
+        assert_eq!(serde_json::to_value(original).unwrap(), old);
+        // This edit keeps the original slot and has no retired slots. It does
+        // not read, install or remove a credential, nor contact the endpoint.
+        for effort in [Some("max"), None] {
+            let client = AssistantState::new(open()).0;
+            let mut input = old["services"][0].clone();
+            input["effort"] = json!(effort);
+            client
+                .save_service(serde_json::from_value(input).unwrap(), |_| true)
+                .unwrap();
+            drop(client);
+            let reopened = AssistantState::new(open()).0.settings().unwrap();
+            let mut expected = old.clone();
+            expected["revision"] = json!(reopened.revision);
+            if let Some(level) = effort {
+                expected["services"][0]["effort"] = json!(level);
+            }
+            assert_eq!(serde_json::to_value(reopened).unwrap(), expected);
+        }
+    }
 
     #[test]
     fn adapter_uses_shared_vault_current_disk_and_only_native_state_areas() {

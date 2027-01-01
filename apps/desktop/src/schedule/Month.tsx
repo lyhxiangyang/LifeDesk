@@ -6,6 +6,8 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
 } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -18,8 +20,13 @@ import {
   type DateFilter,
 } from './calendar';
 import { makePlan, type EditorEntry } from './Editor';
+import { completion } from './Common';
+import { isPlainClick } from './hooks';
 import type { Plan } from './model';
 import type { ViewProps } from './Plans';
+import { startDateDrag } from './dateDrag';
+import { MonthMenu, type MenuTarget } from './MonthMenu';
+import common from './schedule.module.css';
 import check from './icons/check.svg';
 import back from './icons/back.svg';
 import forward from './icons/forward.svg';
@@ -37,6 +44,7 @@ interface MonthProps extends ViewProps {
   returning: boolean;
   unscheduled?: boolean;
   toolbar?: HTMLElement | null;
+  noticeAbove: (above: boolean) => void;
 }
 
 interface RowProps extends ViewProps {
@@ -45,8 +53,7 @@ interface RowProps extends ViewProps {
 }
 
 function Entry({ plan, agenda, index, open, tabIndex }: RowProps) {
-  const { store, saving, error } = agenda;
-  const locked = saving || error?.kind === 'read';
+  const { checkbox, title, hint } = completion(agenda, plan, () => open(plan));
   const done = !!plan.completedAt;
   const parent = index.under(plan.id).length > 0;
   const stats = index.progress.get(plan.id)!;
@@ -55,25 +62,18 @@ function Entry({ plan, agenda, index, open, tabIndex }: RowProps) {
     .filter(Boolean)
     .join(' · ');
   return (
-    <div className={styles.entry} data-done={done || undefined}>
+    <div className={styles.entry} data-entry={plan.id} data-done={done || undefined}>
       {!parent && (
         <button
           type="button"
           tabIndex={tabIndex}
           className={styles.check}
           role="checkbox"
-          aria-checked={done}
-          aria-disabled={locked}
-          aria-label={(done ? '撤销完成' : '标记完成') + '「' + plan.title + '」'}
-          onClick={() => {
-            if (!locked)
-              void store.commit(
-                { type: 'complete', id: plan.id, at: done ? null : new Date().toISOString() },
-                index.data,
-              );
-          }}
+          {...checkbox}
         >
-          <span>{done && <img src={check} alt="" />}</span>
+          <span>
+            <img src={check} alt="" />
+          </span>
         </button>
       )}
       <button
@@ -81,11 +81,19 @@ function Entry({ plan, agenda, index, open, tabIndex }: RowProps) {
         className={styles.edit}
         tabIndex={tabIndex}
         aria-label={'编辑「' + plan.title + '」'}
-        title={plan.title + ' · ' + context}
-        aria-disabled={locked}
-        onClick={() => !locked && open(plan)}
+        aria-keyshortcuts="Shift+F10"
+        title={[plan.title, context, !parent && hint].filter(Boolean).join(' · ')}
+        {...(parent
+          ? {
+              'data-gesture': 'title',
+              'aria-disabled': agenda.saving || agenda.error?.kind === 'read',
+              onClick: (event) => event.detail <= 1 && isPlainClick(event) && open(plan),
+            }
+          : title)}
       >
-        <span className={styles.title}>{plan.title}</span>
+        <span className={styles.title} data-done={parent ? undefined : done}>
+          {plan.title}
+        </span>
         {parent && (
           <span className={styles.progress}>
             {stats.done}/{stats.total}
@@ -105,6 +113,7 @@ export function Month({
   returning,
   unscheduled,
   toolbar,
+  noticeAbove,
   agenda,
   index,
   open,
@@ -128,6 +137,7 @@ export function Month({
 
   const area = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const grid = useRef<HTMLDivElement>(null);
   const selected = useRef<HTMLButtonElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const dayAdd = useRef<HTMLButtonElement>(null);
@@ -139,20 +149,29 @@ export function Month({
   const [expanded, setExpanded] = useState<string | null>(null);
   const compact = layout === 'compact';
   const details = !compact && expanded === day;
+  const gridHidden = details && layout === 'medium';
   const entries = plans.get(day)!;
+  const drag = useRef<(() => void) | null>(null);
+  const [menu, setMenu] = useState<MenuTarget | null>(null);
+  const live = useRef<HTMLSpanElement>(null);
+
+  useLayoutEffect(() => {
+    setMenu(null);
+    return () => drag.current?.();
+  }, [day, details, layout, height, scope, index, agenda.active, locked, unscheduled]);
 
   // Native dialogs restore their trigger, except when a move or deletion removed it.
   const editing = useRef(false);
-  function edit(entry: EditorEntry) {
+  function edit(entry: EditorEntry, action?: 'delete') {
     if (locked) return;
     editing.current = true;
-    open(entry);
+    open(entry, action);
   }
   useEffect(() => {
-    if (!editing.current || document.querySelector('dialog[open]')) return;
+    if (!editing.current || agenda.saving || document.querySelector('dialog[open]')) return;
     editing.current = false;
     if (document.activeElement === document.body && !area.current?.closest('[inert],[hidden]')) {
-      (dayAdd.current ?? selected.current)?.focus();
+      (dayAdd.current ?? selected.current)?.focus({ preventScroll: true });
     }
   });
 
@@ -160,6 +179,7 @@ export function Month({
     const element = area.current!;
     const viewport = body.current!;
     function resize() {
+      drag.current?.();
       const width = element.clientWidth;
       const available = viewport.clientHeight - weekdayHeight;
       const active = document.activeElement;
@@ -256,6 +276,83 @@ export function Month({
     if (!locked) edit(makePlan(scope ?? null, null, date));
   }
 
+  function reschedule(plan: Plan, date: string) {
+    const now = agenda.store.snapshot();
+    if (date === plan.date || now.saving || now.data !== index.data || now.error?.kind === 'read')
+      return;
+    editing.current = true;
+    return agenda.store.commit({ type: 'reschedule', id: plan.id, date }, index.data);
+  }
+
+  function beginDrag(event: PointerEvent<HTMLDivElement>) {
+    if (
+      !agenda.active ||
+      locked ||
+      gridHidden ||
+      event.button !== 0 ||
+      !event.isPrimary ||
+      event.pointerType === 'touch' ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.altKey
+    )
+      return;
+    const source = (event.target as Element).closest<HTMLButtonElement>(
+      'button[data-gesture="title"]',
+    );
+    const plan = source && index.plans.get(source.parentElement!.dataset.entry!);
+    if (!source || !plan) return;
+    drag.current = startDateDrag({
+      press: event.nativeEvent,
+      source,
+      plan,
+      grid: grid.current!,
+      scroll: compact ? body.current! : grid.current!,
+      onLift() {
+        agenda.cancelTitleClick();
+        live.current!.textContent = '已拿起「' + plan.title + '」，拖至其他日期，按 Esc 取消。';
+      },
+      onEnd(cell, lifted) {
+        drag.current = null;
+        if (!lifted) return;
+        if (live.current) live.current.textContent = cell ? '' : '已取消改期。';
+        if (!cell) return;
+        noticeAbove(
+          body.current!.getBoundingClientRect().bottom - cell.getBoundingClientRect().bottom < 64,
+        );
+        return reschedule(plan, cell.dataset.day!);
+      },
+    });
+  }
+
+  function context(event: MouseEvent | KeyboardEvent) {
+    if (!agenda.active) return;
+    const element = event.target as HTMLElement;
+    const cell = element.closest<HTMLElement>('[data-day]');
+    const row = element.closest<HTMLElement>('[data-entry]');
+    const plan = row && index.plans.get(row.dataset.entry!);
+    const daily = element.closest<HTMLElement>('[data-daily]');
+    const date = plan?.date ?? cell?.dataset.day ?? daily?.dataset.daily;
+    const trigger =
+      element.closest('button') ?? (row ?? cell)?.querySelector('button') ?? dayAdd.current;
+    if (!date || !trigger) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (drag.current) return drag.current();
+    const rect = trigger.getBoundingClientRect();
+    noticeAbove(body.current!.getBoundingClientRect().bottom - rect.bottom < 64);
+    const pointer = 'clientX' in event && !!(event.clientX || event.clientY);
+    setMenu({
+      trigger,
+      date,
+      plan: plan ?? undefined,
+      keyboard: !pointer,
+      x: pointer ? event.clientX : rect.left,
+      y: pointer ? event.clientY : rect.bottom,
+    });
+  }
+
   const controls = (
     <div className={styles.controls} data-month-toolbar="">
       <h2 aria-live="polite">{title}</h2>
@@ -316,6 +413,7 @@ export function Month({
           className={styles.date}
           aria-current={date === agenda.today ? 'date' : undefined}
           aria-label={'查看 ' + date + ' 的日程'}
+          aria-keyshortcuts="Shift+F10"
           title={displayDay(date, true) + ' · ' + items.length + ' 项'}
           onClick={(event) => showDay(date, event.currentTarget)}
         >
@@ -381,12 +479,23 @@ export function Month({
           </button>
         </div>
       )}
-      <div className={styles.body} ref={body}>
+      <span ref={live} role="status" className={common.sr} />
+      <div
+        className={styles.body}
+        ref={body}
+        onPointerDown={beginDrag}
+        onContextMenu={context}
+        onKeyDown={(event) => {
+          if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))
+            context(event);
+        }}
+      >
         <div
+          ref={grid}
           role="grid"
           aria-label={title}
           className={styles.grid}
-          hidden={details && layout === 'medium'}
+          hidden={gridHidden}
           data-height={height}
           style={{ '--weekday-height': weekdayHeight + 'px' } as CSSProperties}
         >
@@ -409,7 +518,7 @@ export function Month({
           ))}
         </div>
         {(compact || details) && (
-          <section className={styles.daily} aria-label="当日日程">
+          <section className={styles.daily} aria-label="当日日程" data-daily={day}>
             <header>
               {!compact && (
                 <button type="button" ref={backButton} onClick={closeDay}>
@@ -432,6 +541,21 @@ export function Month({
           </section>
         )}
       </div>
+      {menu && (
+        <MonthMenu
+          target={menu}
+          agenda={agenda}
+          close={() => setMenu(null)}
+          add={() => add(menu.date)}
+          show={
+            (compact || details) && day === menu.date
+              ? undefined
+              : () => showDay(menu.date, menu.trigger)
+          }
+          move={reschedule}
+          edit={edit}
+        />
+      )}
     </section>
   );
 }

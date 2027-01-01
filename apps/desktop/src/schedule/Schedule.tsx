@@ -1,10 +1,10 @@
 import { useLayoutEffect, useState } from 'react';
 import { SidePane, useNavigation, useNavigationLock } from '../shell/Navigation';
 import type { DesktopApi } from '../bridge';
-import { useSchedule } from './hooks';
+import { isPlainClick, useSchedule, type Agenda } from './hooks';
 import { displayDay, dueText } from './calendar';
 import { percentage, type ScheduleIndex } from './model';
-import { Bar, Feedback } from './Common';
+import { Bar, completion, Feedback } from './Common';
 import { Editor, makePlan, makeProject, type EditorEntry } from './Editor';
 import { Dates, type DateView } from './Dates';
 import { ProjectView, type Target } from './Plans';
@@ -34,12 +34,13 @@ function Sidebar({
   dated,
   selected,
   select,
-  today,
+  agenda,
   open,
 }: Navigation & {
-  today: string;
+  agenda: Agenda;
   open: (entry: EditorEntry) => void;
 }) {
+  const { today } = agenda;
   return (
     <nav className={styles.sidebar} aria-label="项目与独立日程">
       {dated && (
@@ -97,13 +98,22 @@ function Sidebar({
       >
         独立日程
       </button>
-      {index.under(null).map((plan) => (
-        <button key={plan.id} type="button" className={styles.event} onClick={() => open(plan)}>
-          <img src={calendar} alt="" />
-          <span data-done={!!plan.completedAt}>{plan.title}</span>
-          <small>{dueText(plan, today)}</small>
-        </button>
-      ))}
+      {index.under(null).map((plan) => {
+        const { title, hint } = completion(agenda, plan, () => open(plan));
+        return (
+          <button
+            key={plan.id}
+            type="button"
+            className={styles.event}
+            {...title}
+            title={plan.title + ' · ' + hint}
+          >
+            <img src={calendar} alt="" />
+            <span data-done={!!plan.completedAt}>{plan.title}</span>
+            <small>{dueText(plan, today)}</small>
+          </button>
+        );
+      })}
       <time dateTime={today}>
         {displayDay(today, true)} 周{'日一二三四五六'[new Date(today + 'T00:00:00Z').getUTCDay()]}
       </time>
@@ -140,9 +150,10 @@ export function Schedule(props: ScheduleProps) {
   const { index, today } = agenda;
   const [toolbar, setToolbar] = useState<HTMLDivElement | null>(null);
   const [dated, setDated] = useState(false);
+  const [noticeAbove, setNoticeAbove] = useState(false);
   const [dates, setDates] = useState<DateView>({ scope: undefined, filter: 'month' });
   const [current, setCurrent] = useState<Scope>();
-  const [entry, setEntry] = useState<EditorEntry | null>(null);
+  const [entry, setEntry] = useState<{ entry: EditorEntry; deleteOnly: boolean } | null>(null);
   useNavigationLock(active && !!entry);
   const [target, reveal] = useState<Target | null>(null);
   const windows = typeof navigator !== 'undefined' && navigator.platform.startsWith('Win');
@@ -155,10 +166,10 @@ export function Schedule(props: ScheduleProps) {
   const selected = dated ? scope : owner;
   const locked = !index || agenda.saving || agenda.error?.kind === 'read';
 
-  const open = (item: EditorEntry) => {
+  const open = (item: EditorEntry, action?: 'delete') => {
     if (locked) return;
     frame?.close();
-    setEntry(item);
+    setEntry({ entry: item, deleteOnly: action === 'delete' });
   };
   function showProject(id: Scope, planId?: string) {
     setCurrent(id);
@@ -211,7 +222,7 @@ export function Schedule(props: ScheduleProps) {
     <div className={styles.shell} data-win={windows || undefined}>
       <SidePane page="schedule" add={addPlan} disabled={locked}>
         <div className={styles.shell + ' ' + styles.side} data-win={windows || undefined}>
-          {navigation && <Sidebar {...navigation} today={today} open={open} />}
+          {navigation && <Sidebar {...navigation} agenda={agenda} open={open} />}
         </div>
       </SidePane>
       <header className={styles.toolbar} data-month={month}>
@@ -270,10 +281,21 @@ export function Schedule(props: ScheduleProps) {
         </div>
       </header>
       {index && navigation ? (
-        <div className={styles.workspace}>
+        <div
+          className={styles.workspace}
+          onClickCapture={(event) => {
+            if (!month || !isPlainClick(event)) return;
+            const button = (event.target as Element).closest('button[data-gesture]');
+            if (button) {
+              const bottom = event.currentTarget.getBoundingClientRect().bottom;
+              setNoticeAbove(bottom - button.getBoundingClientRect().bottom < 64);
+            }
+          }}
+        >
           {dated ? (
             <Dates
               {...{ agenda, index, open, showProject, toolbar }}
+              noticeAbove={setNoticeAbove}
               view={{ ...dates, scope }}
               setView={setDates}
             />
@@ -290,6 +312,16 @@ export function Schedule(props: ScheduleProps) {
               }}
             />
           )}
+          {month && (agenda.error || agenda.undo || agenda.saving) && (
+            <footer
+              className={styles.status}
+              data-month="true"
+              data-above={noticeAbove}
+              data-unscheduled={dates.unscheduled}
+            >
+              <Feedback agenda={agenda} />
+            </footer>
+          )}
         </div>
       ) : (
         <div className={styles.empty} aria-busy={!agenda.error}>
@@ -302,14 +334,14 @@ export function Schedule(props: ScheduleProps) {
           )}
         </div>
       )}
-      {index && (!month || agenda.error || agenda.undo || agenda.saving) && (
+      {index && !month && (
         <footer className={styles.status}>
           <Feedback agenda={agenda} />
           <span>仅本机保存</span>
         </footer>
       )}
       {entry && index && (
-        <Editor {...{ entry, agenda, index, active, saved }} close={() => setEntry(null)} />
+        <Editor {...entry} {...{ agenda, index, active, saved }} close={() => setEntry(null)} />
       )}
     </div>
   );

@@ -38,6 +38,8 @@ fn handlers<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder<R> {
         operations::operations,
         operations::run_import,
         operations::cancel_import,
+        assistant::assistant_discover,
+        assistant::assistant_codex_limits,
         assistant::assistant_settings,
         assistant::assistant_save_service,
         assistant::assistant_remove_service,

@@ -1,4 +1,9 @@
-import type { Settings } from '../assistant';
+import { matchingService, type ServiceIdentity, type Settings } from '../assistant';
+import { matchesBase, modelState, overrideFor } from '../assistant/choice';
+import { assistantIssue, detectedCodex, invalidateAssistant } from '../assistant/discovery';
+import { effortsFor } from '../assistant/efforts';
+import { codexEndpoint } from '../assistant/endpoints';
+import { serviceLabel } from '../assistant/labels';
 import type { NoteInfo } from '../bridge';
 import { createPath } from '../workbench/paths';
 import type {
@@ -8,8 +13,11 @@ import type {
   SelectedMemory,
 } from '../organize';
 import {
+  authorizedContext,
+  chatModel,
   complete,
   currentNote,
+  disabledScope,
   historyFor,
   outdated,
   prepare,
@@ -207,10 +215,19 @@ export class ChatSession {
       if (check !== this.settingsCheck) return;
       const changed = this.state.settings && this.state.settings.revision !== settings.revision;
       if (changed && this.run) this.cancel('recipientChanged');
+      const current = changed && chatModel(settings, this.state.current, this.host).active;
       this.patch({
         settings,
         settingsFailed: false,
-        ...(changed ? { notice: '服务设置已更新，请核对接收方和检索范围。' } : {}),
+        ...(changed
+          ? {
+              notice: current
+                ? '服务设置已更新。当前接收方为 ' +
+                  serviceLabel(current, settings.services, true) +
+                  '。请核对检索范围。'
+                : '',
+            }
+          : {}),
       });
     } catch {
       if (check === this.settingsCheck) {
@@ -258,6 +275,87 @@ export class ChatSession {
     this.initialScope = false;
     const vaultIds = this.host.vaults.filter((v) => ids.includes(v.id)).map((v) => v.id);
     this.update({ scope: { ...this.state.current.scope, vaultIds } });
+  }
+  selectService(id: string, choice: ServiceIdentity | null, model?: string) {
+    const { current, settings } = this.state;
+    if (!this.editable(id) || this.run || !settings || disabledScope(settings, current, this.host))
+      return;
+    const origin = serviceFor(settings, current, this.host);
+    const selected = choice && matchingService(settings, choice);
+    const same = !!selected && selected === origin;
+    const locked =
+      'note' in this.host || current.scope.vaultId !== null || current.scope.docId !== null;
+    if (locked && (!same || model === undefined)) return;
+    const api = this.host.assistant;
+    let modelOverride: Thread['modelOverride'];
+    let notice = '';
+    if (choice) {
+      if (!selected) return this.notify(id, '所选服务已变化或不可用，请重新选择。');
+      if (model !== undefined) {
+        const agent = detectedCodex(api, settings, selected, true);
+        if (selected.endpoint === codexEndpoint && !agent)
+          return this.notify(id, '请重新检测 Codex。');
+        const previous = current.modelOverride;
+        const prior = same && previous && matchesBase(selected, previous) ? previous : undefined;
+        // A manual level may follow a model change, never a recipient change.
+        if (model !== selected.model || prior?.effort != null || prior?.model === model) {
+          let effort = prior?.effort ?? null;
+          if (
+            effort !== null &&
+            !effortsFor(selected.endpoint, model, agent).options.includes(effort)
+          ) {
+            if (prior?.model === model)
+              return this.notify(id, '当前推理强度已不可用，请重新选择。');
+            effort = null;
+            notice = '原强度不可用，已改为模型默认。';
+          }
+          modelOverride = overrideFor(selected, model, effort);
+        }
+      }
+      const { issue } = modelState(api, settings, selected, modelOverride);
+      if (issue) return this.notify(id, issue);
+    }
+    // In-place changes must not pin a default route or create a free selection
+    // on a vault-bound or single-note thread.
+    if (same && model !== undefined) {
+      this.update({ modelOverride }, true);
+      return this.notify(id, notice);
+    }
+    const selection = selected ? { id: selected.id, recipientId: selected.recipientId } : undefined;
+    this.update({ selection, modelOverride }, true);
+    const currentService = chatModel(settings, this.state.current, this.host).active;
+    this.notify(
+      id,
+      (currentService
+        ? '当前接收方为 ' + serviceLabel(currentService, settings.services, true) + '。'
+        : '') + '仅发送当前服务获准的对话与资料，此前其他服务的回答不会带入。',
+    );
+  }
+  selectEffort(id: string, expected: ServiceIdentity, model: string, effort: string | null) {
+    if (!this.editable(id) || this.run) return;
+    const { settings, current } = this.state;
+    const { service, active, stale } = chatModel(settings, current, this.host);
+    if (
+      !settings ||
+      !service ||
+      stale ||
+      matchingService(settings, expected) !== service ||
+      model !== active?.model
+    )
+      return;
+    const api = this.host.assistant;
+    if (service.endpoint === codexEndpoint && !detectedCodex(api, settings, service, true))
+      return this.notify(id, '请重新检测 Codex。');
+    const modelOverride = overrideFor(service, model, effort);
+    const { issue } = modelState(api, settings, service, modelOverride);
+    if (issue) return this.notify(id, issue);
+    this.update({ modelOverride }, true);
+    this.notify(id, '');
+  }
+  resetModel(id: string) {
+    if (!this.editable(id) || this.run || !this.state.current.modelOverride) return;
+    this.update({ modelOverride: undefined }, true);
+    this.notify(id, '已恢复跟随服务设置。');
   }
   edit(id: string, draft: string, cursor: Cursor) {
     if (!this.editable(id)) return;
@@ -359,6 +457,16 @@ export class ChatSession {
   async openPanel(id: string, mode: OrganizeAction['mode']) {
     if (!this.editable(id) || this.run || ('note' in this.host && mode !== 'organize')) return;
     const { current: t, settings } = this.state;
+    const service = serviceFor(settings, t, this.host);
+    if (
+      mode !== 'library' &&
+      (disabledScope(settings, t, this.host) ||
+        (!service && (t.selection || t.scope.vaultId)) ||
+        (mode === 'organize'
+          ? chatModel(settings, t, this.host).issue
+          : assistantIssue(this.host.assistant, service)))
+    )
+      return;
     if (mode === 'record' && (!t.draft.trim() || t.turns.length)) return;
     const check = ++this.panelCheck;
     const valid = () => check === this.panelCheck && this.id === id && this.host.active;
@@ -384,23 +492,36 @@ export class ChatSession {
         }
       }
       if (!valid()) return;
-      const history = historyFor(t, this.host, settings);
+      const authorized =
+        mode === 'organize' && settings ? await authorizedContext(t, this.host, settings) : t;
+      if (!valid()) return;
+      const history = historyFor(authorized, this.host, settings);
       if (mode === 'organize' && !history.length) {
         this.patch({ notice: '没有可供当前服务整理的已发送对话。请检查服务和资料权限。' });
         return;
       }
       this.patch({
         panel: {
-          action: { id: newId(), mode, ...(mode === 'record' ? { input: t.draft } : {}) },
+          action: {
+            id: newId(),
+            mode,
+            ...(mode === 'record' && { input: t.draft, confirmService: !!t.selection }),
+            ...(mode === 'organize' &&
+              service && {
+                receiver: { id: service.id, recipientId: service.recipientId },
+                ...(t.modelOverride && { modelOverride: t.modelOverride }),
+              }),
+          },
           scope: {
             conversationId: id,
             vaultId: t.scope.vaultId,
             docId: t.scope.docId,
             vaultIds: selectedIds(t, this.host),
+            ...(mode === 'organize' && t.selection && { selectedServiceId: t.selection.id }),
           },
           title: titleOf(t),
           history,
-          references: t.references,
+          references: authorized.references,
           note: 'note' in this.host ? this.host.note : undefined,
         },
       });
@@ -476,6 +597,19 @@ export class ChatSession {
     const t = this.state.current;
     this.update(interrupt(t, t.turns[t.turns.length - 1], code), true);
   }
+  retry(id: string, turn: Turn) {
+    const { current, settings } = this.state;
+    const receiver = serviceFor(settings, current, this.host);
+    if (
+      turn.state !== 'interrupted' ||
+      turn.appendTo ||
+      current.turns.at(-1) !== turn ||
+      receiver?.id !== turn.serviceId ||
+      receiver.recipientId !== turn.recipientId
+    )
+      return;
+    return this.send(id, undefined, turn.question.text);
+  }
   async send(id: string, append?: Append, expectedDraft?: string) {
     if (!this.editable(id) || this.run) return;
     const { current: t, settings } = this.state;
@@ -483,6 +617,10 @@ export class ChatSession {
     const service = append?.service ?? serviceFor(settings, t, this.host);
     const input = append?.turn.question.text ?? t.draft;
     if (!input.trim() || !settings || !service || outdated(t, this.host)) return;
+    const issue = append
+      ? assistantIssue(this.host.assistant, service)
+      : chatModel(settings, t, this.host).issue;
+    if (issue) return this.notify(id, issue);
     if (append && (!t.turns.includes(append.turn) || 'note' in this.host)) return;
     if (new TextEncoder().encode(input).byteLength > 65536) {
       this.notify(id, '这条消息过长，请拆成几条再发送。');
@@ -528,6 +666,8 @@ export class ChatSession {
       if (!this.valid(run)) return;
       await this.verify(settings, () => this.valid(run));
       if (!this.valid(run)) return;
+      if (!append && chatModel(settings, t, this.host).issue)
+        throw { code: 'invalidModelSettings' };
       if (
         outdated(t, this.host) ||
         plan.candidates.some((n) => {
@@ -549,7 +689,17 @@ export class ChatSession {
     } catch (error) {
       if (!this.valid(run)) return;
       this.run = undefined;
-      this.update(interrupt(this.state.current, turn, errorCode(error)), true);
+      const code = errorCode(error);
+      if (run.sent && service.endpoint === codexEndpoint)
+        invalidateAssistant(
+          this.host.assistant,
+          code === 'invalidModelSettings' ? undefined : code,
+        );
+      if (run.sent && !append && code === 'invalidModelSettings') {
+        const { model, effort } = t.modelOverride ?? service;
+        turn = { ...turn, rejectedModel: { model, effort: effort ?? null } };
+      }
+      this.update(interrupt(this.state.current, turn, code), true);
     }
   }
 }

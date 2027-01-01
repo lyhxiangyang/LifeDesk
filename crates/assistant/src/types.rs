@@ -21,6 +21,7 @@ macro_rules! errors {
 errors! {
     STALE_NOTE: "staleNote", "本篇内容已变化或不可用，请重新打开并核对后再发送。";
     INVALID_INPUT: "invalidInput", "请检查输入、模型和服务设置。";
+    INVALID_MODEL_SETTINGS: "invalidModelSettings", "当前模型或推理强度不可用，请在模型服务中重新选择。";
     INVALID_ENDPOINT: "invalidEndpoint", "请填写完整的 HTTPS 接口地址，不含账户、查询或片段。";
     UNCONFIGURED: "unconfigured", "请先选择已配置的 AI 服务。";
     RECIPIENT_CHANGED: "recipientChanged", "服务或授权已变化，请重新确认接收方和资料范围。";
@@ -60,6 +61,8 @@ pub struct Service {
     pub endpoint: String,
     pub account: String,
     pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     pub stream: bool,
     pub price: Option<Price>,
     pub recipient_id: String,
@@ -75,6 +78,8 @@ pub struct SaveService {
     pub endpoint: String,
     pub account: String,
     pub model: String,
+    #[serde(default)]
+    pub effort: Option<String>,
     pub stream: bool,
     pub price: Option<Price>,
     pub api_key: Option<Zeroizing<String>>,
@@ -163,8 +168,20 @@ pub struct Scope {
     pub vault_id: Option<String>,
     pub doc_id: Option<String>,
     pub vault_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selected_service_id: Option<String>,
     #[serde(default)]
     pub full_document: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelChoice {
+    pub model: String,
+    // A choice must say explicitly whether to omit the effort on the wire.
+    // null is the model default, "none" is a concrete capability.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub effort: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -174,6 +191,8 @@ pub struct AssistantRequest {
     pub service_id: String,
     pub recipient_id: String,
     pub purpose: Purpose,
+    #[serde(default)]
+    pub model_choice: Option<ModelChoice>,
     pub scope: Scope,
     pub input: String,
     pub history: Vec<HistoryMessage>,
@@ -209,6 +228,20 @@ pub struct AssistantResult {
     pub memories: Vec<MemoryRef>,
     pub history: Vec<HistoryMessage>,
     pub usage: Usage,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexLimits {
+    pub account: String,
+    pub windows: Vec<CodexWindow>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexWindow {
+    pub window_minutes: u32,
+    pub remaining_percent: u8,
 }
 
 #[derive(Serialize)]

@@ -1,5 +1,7 @@
 import { useCallback, useState } from 'react';
 import type { AssistantApi, Settings, Usage } from '../assistant';
+import { modelLabel } from '../assistant/labels';
+import { codexEndpoint } from '../assistant/endpoints';
 import { serviceMessage } from './ModelSettings';
 import { cost, receiver, totals } from './model';
 import { useResource, type useIndex } from './resources';
@@ -94,7 +96,8 @@ export function UsagePanel({
                 <details key={row.requestId} className={s.details}>
                   <summary>
                     {new Date(row.startedAt).toLocaleString('zh-CN')} · {purposes[row.purpose]} ·{' '}
-                    {row.model} · {price ? price.currency + ' ' + amount(price.amount) : '费用未知'}
+                    {service ? modelLabel({ ...service, model: row.model }) : row.model} ·{' '}
+                    {price ? price.currency + ' ' + amount(price.amount) : '费用未知'}
                   </summary>
                   <p>
                     {service
@@ -102,8 +105,9 @@ export function UsagePanel({
                       : '接收方 ' + row.recipientId}
                   </p>
                   <p>
-                    {serviceMessage(row.status)} · {row.durationMs} ms · 输入{' '}
-                    {row.inputTokens ?? '未知'} / 输出 {row.outputTokens ?? '未知'} token
+                    {serviceMessage(row.status, service?.endpoint === codexEndpoint)} ·{' '}
+                    {row.durationMs} ms · 输入 {row.inputTokens ?? '未知'} / 输出{' '}
+                    {row.outputTokens ?? '未知'} token
                   </p>
                   <p>
                     {row.price

@@ -1,11 +1,15 @@
 import type { Catalog, DesktopApi, NoteInfo, NoteSnapshot, VaultInfo } from '../bridge';
-import type { AssistantApi, HistoryMessage, MemoryRef, Scope } from '../assistant';
+import type { AssistantApi, HistoryMessage, MemoryRef, Scope, ServiceIdentity } from '../assistant';
+import type { ModelOverride } from '../assistant/choice';
 
 export type SelectedMemory = MemoryRef & { text: string };
 export type OrganizeAction = {
   id: string;
   mode: 'library' | 'organize' | 'record';
   input?: string;
+  receiver?: ServiceIdentity;
+  modelOverride?: ModelOverride;
+  confirmService?: boolean;
 };
 export type OrganizeNotice = {
   conversationId: string;
@@ -34,6 +38,9 @@ export interface OrganizePanelProps {
 }
 export interface MemoryReferencesProps {
   api: DesktopApi;
+  assistant?: AssistantApi;
+  recipientId?: string | null;
+  vaultIds?: string[];
   references: SelectedMemory[];
   onChange: (next: SelectedMemory[]) => void;
 }

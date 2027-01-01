@@ -17,7 +17,11 @@ import type {
   Settings,
 } from '../assistant';
 import type { DesktopApi, NoteInfo, SearchHit } from '../bridge';
-import { appendOptions, historyFor, outdated } from './context';
+import { overrideFor } from '../assistant/choice';
+import { generate } from '../organize/generate';
+import { item, json, memory as memoryBook } from '../organize/testSupport';
+import type { SelectedMemory } from '../organize';
+import { appendOptions, chatModel, historyFor, outdated, serviceFor } from './context';
 import { flushConversations } from './persistence';
 import { ChatSession } from './session';
 import {
@@ -191,6 +195,12 @@ function ask(c: ChatSession, input = '怎么泡茶？') {
 const current = (c: ChatSession) => c.snapshot().current;
 const last = (c: ChatSession) => current(c).turns.at(-1)!;
 
+function mockReference(api: DesktopApi, ref: SelectedMemory, recipientId = a.recipientId) {
+  const book = memoryBook([{ ...item(ref.text, ref.itemId), version: ref.version, recipientId }]);
+  book.conversationId = ref.memoryId;
+  api.get = vi.fn().mockImplementation(async (_area, key) => (key === ref.memoryId ? book : null));
+}
+
 function screen(host: Host, session: ChatSession, compact = false): View {
   const state = session.snapshot();
   return {
@@ -206,6 +216,175 @@ function screen(host: Host, session: ChatSession, compact = false): View {
     library: vi.fn(),
   };
 }
+
+describe('conversation model selection', () => {
+  it.each([a.id, null])(
+    'sends and organizes only B turns with global default %s',
+    async (defaultId) => {
+      const f = fixture();
+      f.settings.defaultServiceId = defaultId;
+      const local = { ...b, endpoint: 'assistant://codex', stream: false, model: 'default' };
+      f.settings.services[1] = local;
+      const ref = { memoryId: 'private', itemId: 'tea', version: '1', text: '只供甲参考' };
+      mockReference(f.api, ref);
+      const c = await f.boot();
+      c.references(c.id, [ref]);
+      if (defaultId) {
+        await ask(c, '甲的问题');
+        expect(f.send.mock.calls[0][0].scope).not.toHaveProperty('selectedServiceId');
+        expect(f.send.mock.calls[0][0].memories).toHaveLength(1);
+      }
+      edit(c, '乙的问题');
+      const before = f.send.mock.calls.length;
+      c.selectService(c.id, local);
+      expect(f.send).toHaveBeenCalledTimes(before);
+      expect(current(c).draft).toBe('乙的问题');
+      expect(c.snapshot().notice).toContain('此前其他服务的回答不会带入');
+      expect(c.snapshot().settings).toEqual(f.settings);
+      await c.send(c.id);
+      const answer = f.send.mock.calls[before][0];
+      expect(answer).toMatchObject({
+        serviceId: b.id,
+        recipientId: b.recipientId,
+        purpose: 'answer',
+        scope: { selectedServiceId: b.id, vaultId: null, docId: null, vaultIds: ['two'] },
+        history: [],
+        memories: [],
+        notes: [{ vaultId: 'two' }],
+      });
+      expect(JSON.stringify(answer)).not.toMatch(/甲的问题|只供甲参考|private|one/);
+      const turn = last(c);
+      edit(c, '不要整理的草稿');
+      await c.openPanel(c.id, 'organize');
+      const panel = c.snapshot().panel!;
+      expect(panel.history).toEqual([turn.question, turn.answer]);
+      expect(panel.references).toEqual([]);
+      f.send.mockImplementationOnce(async (request) => result(request, json('乙的问题')));
+      await generate(
+        { ...panel, api: f.api, assistant: f.host.assistant },
+        { mode: 'initial' },
+        new AbortController().signal,
+      );
+      const summary = f.send.mock.calls[before + 1][0];
+      expect(summary).toMatchObject({
+        serviceId: b.id,
+        recipientId: b.recipientId,
+        purpose: 'organize',
+        history: panel.history,
+        scope: { selectedServiceId: b.id, vaultIds: ['two'] },
+        memories: [],
+        notes: [],
+      });
+      expect(JSON.stringify(summary)).not.toMatch(/甲的问题|草稿|只供甲参考|private|one/);
+      expect(f.confirm).not.toHaveBeenCalled();
+      c.closePanel();
+      c.selectService(c.id, a);
+      await c.send(c.id);
+      expect(JSON.stringify(f.send.mock.calls.at(-1)![0])).not.toContain('乙的问题');
+    },
+  );
+  it('persists only the selected identity with the draft and stops on replacement or deletion', async () => {
+    const f = fixture(),
+      c = await f.boot();
+    c.selectService(c.id, b);
+    edit(c, '保留我的草稿');
+    await flushConversations(f.api);
+    const restored = await f.boot();
+    expect(current(restored).selection).toBeUndefined();
+    restored.select(c.id);
+    expect(current(restored).selection).toEqual({ id: b.id, recipientId: b.recipientId });
+    expect(JSON.stringify(f.entries.get(c.id))).not.toContain('example.invalid');
+    f.settings.services[1] = { ...b, recipientId: 'another' };
+    f.settings.revision = 'rotated';
+    await restored.send(c.id);
+    expect(last(restored).error).toBe('recipientChanged');
+    expect(current(restored).draft).toBe('保留我的草稿');
+    expect(serviceFor(f.settings, current(restored), f.host)).toBeNull();
+    restored.selectService(c.id, b);
+    await restored.send(c.id);
+    f.settings.services.pop();
+    f.settings.revision = 'removed';
+    await restored.refreshSettings();
+    await restored.send(c.id);
+    await restored.openPanel(c.id, 'organize');
+    expect(restored.snapshot().panel).toBeNull();
+    expect(f.send).not.toHaveBeenCalled();
+    expect(current(restored).draft).toBe('保留我的草稿');
+    restored.selectService(c.id, a);
+    await restored.send(c.id);
+    expect(f.send.mock.calls[0][0].serviceId).toBe(a.id);
+  });
+  it('stops before organize when the account changes between opening the panel and generation', async () => {
+    const f = fixture(),
+      c = await f.boot();
+    f.api.get = vi.fn().mockResolvedValue(null);
+    c.selectService(c.id, b);
+    await ask(c);
+    await c.openPanel(c.id, 'organize');
+    f.settings.services[1] = { ...b, recipientId: 'replaced' };
+    await expect(
+      generate(
+        { ...c.snapshot().panel!, api: f.api, assistant: f.host.assistant },
+        { mode: 'initial' },
+        new AbortController().signal,
+      ),
+    ).rejects.toThrow('recipientChanged');
+    expect(f.send).toHaveBeenCalledOnce();
+  });
+  it('locks the origin and single note, and never overrides disabled AI even when widening the scope', async () => {
+    const f = fixture();
+    const vault = { ...f.host, chatRequest: { nonce: '1', vaultId: 'one' } };
+    for (const host of [f.single, vault]) {
+      const c = await f.boot(host);
+      c.selectService(c.id, b);
+      expect(current(c).selection).toBeUndefined();
+      await ask(c);
+      expect(f.send.mock.calls.at(-1)![0].serviceId).toBe(a.id);
+      expect(f.send.mock.calls.at(-1)![0].scope).not.toHaveProperty('selectedServiceId');
+    }
+    f.settings.bindings.push({ vaultId: 'one', mode: 'disabled', serviceId: null });
+    f.send.mockClear();
+    for (const host of [f.single, vault, f.host]) {
+      const c = await f.boot(host);
+      c.changeScope(c.id, host === f.host ? ['one'] : ['one', 'two']);
+      c.selectService(c.id, b);
+      await ask(c);
+      await c.openPanel(c.id, 'record');
+      expect(c.snapshot().panel).toBeNull();
+      expect(current(c).selection).toBeUndefined();
+      expect(current(c).draft).toBe('怎么泡茶？');
+    }
+    expect(f.send).not.toHaveBeenCalled();
+  });
+  it('keeps direct records and confirmed appends separate from the chat selection', async () => {
+    const f = fixture(),
+      c = await f.boot();
+    f.api.get = vi.fn().mockResolvedValue(null);
+    c.selectService(c.id, b);
+    edit(c, '只记录这条');
+    await c.openPanel(c.id, 'record');
+    const panel = c.snapshot().panel!;
+    expect(panel.scope).not.toHaveProperty('selectedServiceId');
+    await expect(
+      generate(
+        { ...panel, api: f.api, assistant: f.host.assistant },
+        { mode: 'initial' },
+        new AbortController().signal,
+      ),
+    ).resolves.toEqual({ services: f.settings.services });
+    expect(f.send).not.toHaveBeenCalled();
+    c.closePanel();
+    await c.send(c.id);
+    await c.send(c.id, { turn: last(c), service: a });
+    expect(f.send.mock.calls[1][0]).toMatchObject({
+      purpose: 'append',
+      serviceId: a.id,
+      history: [],
+    });
+    expect(f.send.mock.calls[1][0].scope).not.toHaveProperty('selectedServiceId');
+    expect(current(c).selection?.id).toBe(b.id);
+  });
+});
 
 describe('service destinations', () => {
   it('omits a repeated destination only for the same fully visible service in a wide chat', async () => {
@@ -1004,6 +1183,7 @@ describe('organize handoff', () => {
   it('exposes only explicit reference IDs, never the staged draft or the memory text', async () => {
     const f = fixture(),
       c = await f.boot();
+    mockReference(f.api, memory);
     await c.openPanel(c.id, 'library');
     const action = c.snapshot().panel!.action.id;
     c.reference(action, memory);
@@ -1116,7 +1296,9 @@ describe('guarding pending operations', () => {
   it('omits prior and derived turns when the user removes a selected memory', async () => {
     const f = fixture(),
       c = await f.boot();
-    c.references(c.id, [{ memoryId: 'm', itemId: 'i', version: 'v', text: '旧结论' }]);
+    const ref = { memoryId: 'm', itemId: 'i', version: 'v', text: '旧结论' };
+    mockReference(f.api, ref);
+    c.references(c.id, [ref]);
     await ask(c);
     await ask(c, '继续说明');
     c.references(c.id, []);
@@ -1223,5 +1405,244 @@ describe('lifecycle boundaries', () => {
     c.changeScope(c.id, []);
     c.setHost({ ...f.host });
     expect(current(c).scope.vaultIds).toEqual([]);
+  });
+});
+
+describe('per-conversation model and effort preferences', () => {
+  const apiModel = {
+    ...a,
+    model: 'gpt-5.4-mini',
+    effort: 'high',
+    endpoint: 'https://api.openai.com/v1/chat/completions',
+  };
+  function configured() {
+    const f = fixture();
+    f.settings.services[0] = apiModel;
+    return f;
+  }
+  const choice = overrideFor(apiModel, apiModel.model, 'low');
+
+  it.each(['home', 'vault', 'note'])(
+    'restores the draft, cursor and override independently of routing in %s',
+    async (origin) => {
+      const f = configured();
+      const host =
+        origin === 'note'
+          ? f.single
+          : origin === 'vault'
+            ? { ...f.host, chatRequest: { nonce: '1', vaultId: 'one' } }
+            : f.host;
+      const c = await f.boot(host);
+      const id = c.id;
+      c.selectEffort(id, apiModel, apiModel.model, 'low');
+      await flushConversations(f.api);
+      expect(f.entries.size).toBe(0);
+      edit(c, '笔记草稿');
+      c.selection(id, cursorAt(2));
+      await flushConversations(f.api);
+      const stored = f.entries.get(id)!;
+      expect(stored.modelOverride).toStrictEqual(choice);
+      expect(stored.selection).toBeUndefined();
+      expect(JSON.stringify(stored)).not.toMatch(/https:|sample/);
+      c.start();
+      expect(current(c).modelOverride).toBeUndefined();
+      c.select(id);
+      expect(current(c).modelOverride).toStrictEqual(choice);
+      const reopened = await f.boot(host);
+      if (origin !== 'note') {
+        expect(current(reopened).modelOverride).toBeUndefined();
+        reopened.select(id);
+      }
+      expect(reopened.snapshot().invalid).toBe(false);
+      expect(current(reopened)).toMatchObject({
+        draft: '笔记草稿',
+        cursor: cursorAt(2),
+        modelOverride: choice,
+      });
+      await reopened.send(id);
+      const request = f.send.mock.calls[0][0];
+      expect(request.modelChoice).toStrictEqual({ model: apiModel.model, effort: 'low' });
+      expect(request.scope).not.toHaveProperty('selectedServiceId');
+      expect(request.scope.vaultIds).toEqual(['one']);
+      expect(request.serviceId).toBe(a.id);
+      expect(request.recipientId).toBe(a.recipientId);
+      expect(request.notes).toHaveLength(1);
+      expect(request.notes[0].vaultId).toBe('one');
+      reopened.resetModel(id);
+      await ask(reopened, '沿用原设置');
+      expect(f.send.mock.calls[1][0]).not.toHaveProperty('modelChoice');
+      expect(f.send.mock.calls[1][0].history.map((h) => h.text)).toEqual([
+        '笔记草稿',
+        '建议先温杯。',
+      ]);
+      expect(f.settings.services[0]).toEqual(apiModel);
+    },
+  );
+
+  it('accepts legacy records and isolates malformed preferences without overwriting them', async () => {
+    const f = configured();
+    const c = await f.boot();
+    edit(c, '旧对话草稿');
+    await flushConversations(f.api);
+    const record = f.entries.get(c.id)!;
+    expect(record).not.toHaveProperty('modelOverride');
+    for (const field of Object.keys(choice)) {
+      const bad = structuredClone(record);
+      bad.scope.conversationId = field;
+      bad.modelOverride = { ...choice, [field]: 90 };
+      f.entries.set(field, bad);
+    }
+    const restored = await f.boot();
+    expect(restored.snapshot().invalid).toBe(true);
+    expect(restored.snapshot().others).toEqual([record]);
+    expect(f.entries.size).toBe(7);
+    restored.select(c.id);
+    await restored.send(c.id);
+    expect(f.send.mock.calls[0][0]).not.toHaveProperty('modelChoice');
+    expect(f.send.mock.calls[0][0].input).toBe('旧对话草稿');
+  });
+
+  it.each(['effort', 'model', 'recipient', 'route'])(
+    'blocks outdated %s before search, send and organize until reconfirmed',
+    async (change) => {
+      const f = configured();
+      const c = await f.boot();
+      c.selectEffort(c.id, apiModel, apiModel.model, 'low');
+      await ask(c);
+      const replacement =
+        change === 'effort'
+          ? { ...apiModel, effort: 'medium' }
+          : change === 'model'
+            ? { ...apiModel, model: 'new', effort: null }
+            : change === 'recipient'
+              ? { ...apiModel, recipientId: 'another' }
+              : apiModel;
+      f.settings.services[0] = replacement;
+      if (change === 'route') f.settings.defaultServiceId = b.id;
+      f.settings.revision = '2';
+      await c.refreshSettings();
+      expect(chatModel(f.settings, current(c), f.host).stale).toBe(true);
+      await ask(c, '核对接收方');
+      await c.openPanel(c.id, 'organize');
+      expect(c.snapshot().panel).toBeNull();
+      expect(f.search).toHaveBeenCalledOnce();
+      expect(f.send).toHaveBeenCalledOnce();
+      expect(current(c).draft).toBe('核对接收方');
+      expect(c.snapshot().notice).toContain('重新选择模型');
+      c.resetModel(c.id);
+      await c.send(c.id);
+      expect(f.send.mock.calls[1][0]).not.toHaveProperty('modelChoice');
+      if (change === 'recipient' || change === 'route')
+        expect(f.send.mock.calls[1][0].history).toEqual([]);
+    },
+  );
+
+  it('rejects unlisted API model substitutions, unknown effort and attempts to switch a bound service', async () => {
+    const f = configured();
+    const c = await f.boot(f.single);
+    c.selectService(c.id, b, b.model);
+    c.selectService(c.id, apiModel, 'made-up-model');
+    c.selectEffort(c.id, b, b.model, 'low');
+    c.selectEffort(c.id, apiModel, apiModel.model, 'max');
+    expect(current(c).selection).toBeUndefined();
+    expect(current(c).modelOverride).toBeUndefined();
+    c.selectEffort(c.id, apiModel, apiModel.model, 'low');
+    f.settings.bindings.push({ vaultId: 'one', mode: 'disabled', serviceId: null });
+    f.settings.revision = 'disabled';
+    await c.refreshSettings();
+    c.selectService(c.id, b, b.model);
+    c.selectEffort(c.id, apiModel, apiModel.model, 'medium');
+    await ask(c);
+    expect(current(c).modelOverride).toEqual(choice);
+    expect(f.send).not.toHaveBeenCalled();
+    expect(f.search).not.toHaveBeenCalled();
+  });
+
+  it('locks during checks, never carries preferences into appends, and clears on a service change', async () => {
+    const f = configured();
+    const c = await f.boot();
+    c.selectEffort(c.id, apiModel, apiModel.model, 'low');
+    const pending = deferred<Settings>();
+    f.getSettings.mockReturnValueOnce(pending.promise);
+    const answer = ask(c);
+    c.selectService(c.id, b, b.model);
+    c.selectEffort(c.id, apiModel, apiModel.model, 'high');
+    c.resetModel(c.id);
+    expect(current(c).modelOverride).toStrictEqual(choice);
+    pending.resolve(f.settings);
+    await answer;
+    await c.send(c.id, { turn: last(c), service: b });
+    const append = f.send.mock.calls[1][0];
+    expect(append.purpose).toBe('append');
+    expect(append).not.toHaveProperty('modelChoice');
+    expect(append.scope.vaultIds).toEqual(['two']);
+    expect(append.history).toEqual([]);
+    expect(current(c).modelOverride).toStrictEqual(choice);
+    c.selectService(c.id, b, b.model);
+    expect(current(c).modelOverride).toBeUndefined();
+    expect(current(c).selection).toEqual({ id: b.id, recipientId: b.recipientId });
+    await ask(c, '接收方乙');
+    expect(f.send.mock.calls[2][0]).not.toHaveProperty('modelChoice');
+    expect(f.send.mock.calls[2][0].history.map((h) => h.requestId)).toEqual([
+      append.requestId,
+      append.requestId,
+    ]);
+  });
+
+  it('rejects a delayed retry handler after the selected service or draft changes', async () => {
+    const f = configured();
+    const c = await f.boot();
+    c.selectEffort(c.id, apiModel, apiModel.model, 'low');
+    f.send.mockRejectedValueOnce({ code: 'timeout' });
+    await ask(c);
+    const interrupted = last(c);
+    c.selectService(c.id, b);
+    await c.retry(c.id, interrupted);
+    c.selectService(c.id, apiModel);
+    edit(c, '新输入');
+    await c.retry(c.id, interrupted);
+    expect(f.send).toHaveBeenCalledOnce();
+    expect(current(c).draft).toBe('新输入');
+  });
+
+  it('pins the same choice for organize but not direct recording, and rechecks the saved base before generating', async () => {
+    const f = configured();
+    f.api.get = vi.fn().mockResolvedValue(null);
+    const c = await f.boot();
+    c.selectEffort(c.id, apiModel, apiModel.model, 'low');
+    edit(c, '原问题');
+    await c.openPanel(c.id, 'record');
+    expect(c.snapshot().panel!.action).not.toHaveProperty('modelOverride');
+    c.closePanel();
+    await c.send(c.id);
+    c.selectEffort(c.id, apiModel, apiModel.model, null);
+    edit(c, '整理时别带上我');
+    const opening = c.openPanel(c.id, 'organize');
+    c.selectEffort(c.id, apiModel, apiModel.model, 'high');
+    await opening;
+    const panel = c.snapshot().panel!;
+    expect(panel.action.modelOverride).toStrictEqual({ ...choice, effort: null });
+    const ctx = { ...panel, api: f.api, assistant: f.host.assistant };
+    const propose = () => generate(ctx, { mode: 'initial' }, new AbortController().signal);
+    f.settings.services[0] = { ...apiModel, effort: 'medium' };
+    await expect(propose()).rejects.toThrow('invalidModelSettings');
+    expect(f.send).toHaveBeenCalledOnce();
+    f.settings.services[0] = apiModel;
+    f.getSettings.mockResolvedValueOnce(structuredClone(f.settings)).mockResolvedValueOnce({
+      ...f.settings,
+      services: [{ ...apiModel, effort: 'medium' }, b],
+    });
+    await expect(propose()).rejects.toThrow('invalidModelSettings');
+    expect(f.send).toHaveBeenCalledOnce();
+    f.send.mockImplementationOnce(async (r) => result(r, json('原问题')));
+    await propose();
+    const request = f.send.mock.calls[1][0];
+    expect(request.modelChoice).toStrictEqual({ model: apiModel.model, effort: null });
+    expect(request.scope).not.toHaveProperty('selectedServiceId');
+    expect(request.scope.vaultIds).toEqual(['one']);
+    expect(request.history.map((h) => h.text)).toEqual(['原问题', '建议先温杯。']);
+    expect(JSON.stringify(request)).not.toContain('整理时别带上我');
+    expect(current(c).draft).toBe('整理时别带上我');
+    expect(f.confirm).not.toHaveBeenCalled();
   });
 });

@@ -1,0 +1,12 @@
+[
+  {
+    "endpoint": "https://api.openai.com/v1/chat/completions",
+    "model": "gpt-5.4-mini",
+    "efforts": ["none", "low", "medium", "high", "xhigh"]
+  },
+  {
+    "endpoint": "https://api.deepseek.com/chat/completions",
+    "model": "deepseek-flash",
+    "efforts": ["low", "high", "max"]
+  }
+]

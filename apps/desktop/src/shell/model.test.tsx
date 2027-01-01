@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, test } from 'vitest';
 import type { AssistantApi, Service, Settings, Usage } from '../assistant';
-import { cost, routingFor, totals, validEndpoint } from './model';
+import { apiEndpoint, apiPresets } from '../assistant/endpoints';
+import { explain } from '../organize/common';
+import { codexAccount, cost, routingFor, totals, validEndpoint } from './model';
 import { ModelSettings, serviceMessage } from './ModelSettings';
 import { sectionFor } from './sections';
 
@@ -53,6 +55,54 @@ test('validates a complete HTTPS destination and does not reflect arbitrary erro
     expect(validEndpoint(text)).toBe(false);
   }
   expect(serviceMessage('sensitive failure')).not.toContain('sensitive');
+});
+
+test('only expands HTTPS base addresses, preserves custom full paths and rejects reserved URIs', () => {
+  const base = 'https://proxy.invalid/tenant/v1';
+  const full = base + '/chat/completions';
+  for (const input of [base, base + '/', base + '///', full, full + '/']) {
+    expect(apiEndpoint(input, true)).toBe(full);
+  }
+  expect(apiEndpoint(base, false)).toBe(base);
+  expect(apiEndpoint('https://proxy.invalid', true)).toBe('https://proxy.invalid/chat/completions');
+  for (const input of [
+    'assistant://codex',
+    'assistant://other',
+    'assistant://codex/other',
+    '/usr/local/bin/codex',
+    'https://u:p@example.invalid/v1',
+    'https://@example.invalid/v1',
+    'https://example.invalid/v1?key=private',
+    'http://example.invalid/v1',
+    base + '#private',
+    base + '\\path',
+    base + '/bad path',
+  ]) {
+    expect(apiEndpoint(input, false)).toBeNull();
+    expect(apiEndpoint(input, true)).toBeNull();
+  }
+  for (const preset of apiPresets) {
+    expect(apiEndpoint(preset.base, true)).toBe(preset.base + '/chat/completions');
+  }
+});
+
+test('reports assistant account and protocol failures in both settings and organize', () => {
+  for (const message of [serviceMessage, explain]) {
+    expect(message('assistantSignedOut')).toContain('Codex 未登录');
+    expect(message('assistantUnsupported')).toContain('Codex 暂不支持');
+    expect(message('invalidModelSettings')).toBe('模型或推理强度已不可用，请重新选择。');
+  }
+  expect(serviceMessage('credentialMissing', true)).not.toContain('密钥');
+});
+
+test('abbreviates only fixed Codex tags and distinguishes similar account suffixes', () => {
+  const a = 'ChatGPT · 000000000000000001abcdef';
+  const b = 'ChatGPT · 000000000000000002abcdef';
+  const saved = [{ ...service, endpoint: 'assistant://codex', account: a }];
+  expect(codexAccount(a, saved)).toBe('ChatGPT · …abcdef');
+  expect(codexAccount(a, saved, b)).toBe('ChatGPT · …1abcdef');
+  expect(codexAccount(b, saved)).toBe('ChatGPT · …2abcdef');
+  expect(codexAccount('团队甲', saved)).toBe('团队甲');
 });
 
 test('keeps unknown costs out of currency totals, including timeouts and incomplete reports', () => {

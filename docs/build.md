@@ -107,6 +107,8 @@ cargo test --release --workspace --locked -- --ignored --list
 cargo test --release --workspace --locked -- --ignored --test-threads=1 --nocapture
 ```
 
+macOS 上另有两项依赖已安装 Codex 的手动检查，只有显式启用 `lifedesk-assistant` 的 `manual-codex-tests` 特性才会列入忽略清单。其中一项会查询当前账号和模型信息。上面的五项合成测试无需启用该特性。
+
 ## 下载后校验
 
 从 Releases 下载所选安装文件及同版本 `SHA256SUMS`。在下载目录中计算该文件的 SHA-256，与清单中同名文件的值逐位核对。以下示例使用 0.1.0，其他版本请替换文件名。若不一致，请停止安装。

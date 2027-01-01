@@ -362,6 +362,10 @@
 .newTop:hover,
 .secondary:hover,
 .scope:hover,
+.model:enabled:hover,
+.effort:enabled:hover,
+.effort[aria-expanded='true'],
+.model[aria-expanded='true'],
 .circle:hover {
   border-color: #aaccc7;
   background: var(--ld-chat-tint);
@@ -754,6 +758,7 @@
 .tools {
   margin-top: auto;
   font-size: 12.5px;
+  gap: 6px;
 }
 .tools .circle {
   flex: none;
@@ -768,7 +773,7 @@
   border: 1px solid var(--ld-chat-line);
   border-radius: 17px;
   background: var(--ld-chat-dim);
-  max-width: 42%;
+  max-width: 30%;
   white-space: nowrap;
 }
 .scope > span:first-of-type {
@@ -782,15 +787,133 @@
   min-height: 34px;
   font-size: 13px;
 }
-.scope,
-.locked {
+.locked,
+.sendHint {
+  color: var(--ld-chat-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.model,
+.effort {
+  color: var(--ld-chat-muted);
+  padding: 0 10px;
+  border-radius: 17px;
+  border: 1px solid var(--ld-chat-line);
+  height: 32px;
+  white-space: nowrap;
+}
+.model {
+  min-width: 84px;
+  max-width: 28%;
+}
+.effort {
+  flex: none;
+  min-width: 48px;
   margin-right: auto;
 }
-.locked,
-.sendHint,
-.model {
-  color: var(--ld-chat-hint);
+.effort:disabled {
+  opacity: 1;
+  background: #fafaf8;
+}
+.effort[data-invalid='true'],
+.modelList .levelWarning {
+  color: #874b0a;
+  background: #fbf3e4;
+}
+.centerBox .model,
+.centerBox .effort {
+  height: 34px;
+  font-size: 13px;
+}
+.model:focus-visible,
+.effort:focus-visible,
+.modelMenu .button:focus-visible {
+  outline-color: #145c5a;
+}
+.menuBackdrop {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+}
+/* Let only the two pickers switch or dismiss each other in one click.
+   All other pointer input is consumed by the backdrop. */
+.frame[data-picker-open='true'] .model,
+.frame[data-picker-open='true'] .effort {
+  position: relative;
+  z-index: 4;
+}
+.modelMenu {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  width: min(340px, calc(100% - 16px));
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: white;
+  border: 1px solid var(--ld-chat-edge);
+  border-radius: 13px;
+  box-shadow: 0 6px 24px #151b1821;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.modelList {
+  padding: 6px;
+  overflow: auto;
+  min-height: 72px;
+  overscroll-behavior: contain;
+  scroll-padding: 6px;
+  scrollbar-width: thin;
+}
+.modelList p,
+.modelList strong,
+.modelList small {
+  display: block;
   font-size: 12px;
+  color: #5c635e;
+}
+.modelList p,
+.modelList strong {
+  margin: 0;
+  padding: 5px 10px;
+}
+.modelList strong {
+  font-weight: 550;
+  padding-top: 9px;
+}
+.modelGroup {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  font-weight: 550;
+}
+.modelGroup > svg,
+.modelMenu .button > svg {
+  flex: none;
+}
+.modelOrigin {
+  max-width: 46%;
+  text-align: right;
+}
+.modelMenu .button {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 7px 10px;
+  min-height: 34px;
+}
+.modelMenu .button > span:first-of-type {
+  min-width: 0;
+  flex: 1;
+}
+.modelMenu .button[aria-checked='true'] {
+  color: var(--ld-chat-accent);
+  background: var(--ld-chat-tint);
+}
+.manageModels {
+  padding: 6px;
+  border-top: 1px solid var(--ld-chat-line);
+  flex: none;
 }
 .sendHint {
   font-size: 11.5px;
@@ -1118,8 +1241,36 @@
 .root[data-compact='true'] .resume .icon:last-child {
   margin-left: auto;
 }
+.root[data-compact='true'] .model,
+.root[data-compact='true'] .effort {
+  padding: 0 8px;
+  font-size: 12px;
+  gap: 4px;
+}
 .root[data-compact='true'] .model {
-  max-width: 26%;
+  min-width: 72px;
+  max-width: 42%;
+}
+.tools[data-stacked='true'] {
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+.pickers {
+  flex: 0 0 100%;
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.tools[data-stacked='true'] .locked,
+.tools[data-stacked='true'] .scope {
+  margin-right: auto;
+}
+.tools[data-stacked='true'] .scope {
+  flex: 1 1 0;
+  justify-content: flex-start;
+}
+.root[data-compact='true'] .pickers .model {
+  max-width: calc(100% - 104px);
 }
 .root[data-compact='true'] .organize {
   min-height: 32px;
@@ -1143,6 +1294,16 @@
 }
 .root[data-tiny='true'] .footer {
   padding-bottom: 15px;
+}
+.root[data-tiny='true'] .tools {
+  column-gap: 4px;
+}
+.root[data-tiny='true'] .scope {
+  gap: 2px;
+}
+.root[data-tiny='true'] .organize {
+  padding-inline: 6px;
+  white-space: nowrap;
 }
 .root[data-tiny='true'] .resume {
   max-width: 316px;

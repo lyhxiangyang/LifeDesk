@@ -162,6 +162,8 @@ function Session(props: OrganizePanelProps) {
             <>
               <button onClick={back}>{fromLibrary ? '返回记忆' : '返回对话'}</button>
               {[
+                'assistantSignedOut',
+                'assistantUnsupported',
                 'unconfigured',
                 'unauthorized',
                 'permissionDenied',
@@ -178,9 +180,11 @@ function Session(props: OrganizePanelProps) {
                   设置服务
                 </button>
               ) : (
-                <button className={s.primary} onClick={() => void start(view.retry)}>
-                  重新生成
-                </button>
+                view.code !== 'invalidModelSettings' && (
+                  <button className={s.primary} onClick={() => void start(view.retry)}>
+                    重新生成
+                  </button>
+                )
               )}
             </>
           }

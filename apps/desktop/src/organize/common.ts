@@ -1,3 +1,5 @@
+import { assistantErrors } from '../assistant/errors';
+
 export function uid() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('');
@@ -22,6 +24,8 @@ export function codeOf(error: unknown) {
 // Never put exception text, model output or a service URL in a diagnostic.
 const messages = new Map(
   Object.entries({
+    ...assistantErrors,
+    serviceError: '服务未能完成整理，请检查设置或稍后重试。',
     invalidResponse: '这次返回的内容无法解析，笔记没有改动。',
     invalidInput: '内容为空或不完整，请核对后再试。',
     noContext: '没有可以提供给当前服务的内容。请检查来源权限。',

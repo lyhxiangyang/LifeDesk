@@ -1,4 +1,11 @@
 import type { Service } from './index';
+import { codexEndpoint } from './endpoints';
+
+export function modelLabel(service: Service) {
+  return service.endpoint === codexEndpoint && service.model === 'default'
+    ? '助手默认'
+    : service.model.trim().replace(/\s+/g, ' ');
+}
 
 // Display only. Routing, saved history and model input keep their own fields.
 function describe(service: Service) {
@@ -6,7 +13,9 @@ function describe(service: Service) {
   // Native selectors and assistive readers may collapse repeated spaces.
   const name = service.name.trim().replace(/\s+/g, ' ');
   const account = service.account.trim().replace(/\s+/g, ' ');
-  const model = service.model.trim().replace(/\s+/g, ' ');
+  const model = modelLabel(service);
+  if (service.endpoint === codexEndpoint)
+    return { id, name, account, model, host: 'Codex（联网）', endpoint: '本机 Codex（联网）' };
   try {
     const url = new URL(service.endpoint);
     if (url.protocol === 'https:') {

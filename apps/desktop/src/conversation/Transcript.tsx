@@ -1,6 +1,9 @@
 import { memo, useLayoutEffect, useRef, useState } from 'react';
+import { useDiscovery } from '../assistant/discovery';
+import { codexEndpoint } from '../assistant/endpoints';
+import { assistantErrors } from '../assistant/errors';
 import { appendServiceLabel, serviceLabel } from '../assistant/labels';
-import { appendOptions, serviceFor } from './context';
+import { appendOptions, chatModel } from './context';
 import { Overview, Welcome } from './Navigation';
 import { running } from './session';
 import { Answer, Sources, SourcePreview } from './Sources';
@@ -11,6 +14,9 @@ import { Button, Icon, type View } from './ui';
 import s from './chat.module.css';
 
 const problems: Record<string, string> = {
+  ...assistantErrors,
+  invalidInput: '输入或模型不可用，请核对服务设置。',
+  serviceError: '服务未完成回答，原输入已保留。请检查设置或稍后重试。',
   cancelled: '已停止生成。未完成的内容不会用于后续对话。',
   offline: '网络中断，回答未完成。本地笔记仍可正常编辑。',
   timeout: '等待回答超时，请检查网络后重试。',
@@ -40,15 +46,21 @@ function Failure({ turn, view }: { turn: Turn; view: View }) {
   } = view;
   const id = current.scope.conversationId;
   const code = turn.error ?? '';
-  const service = serviceFor(settings, current, host);
+  const { check, status } = useDiscovery(host.assistant, settings);
+  const { service, issue } = chatModel(settings, current, host);
+  const local = service?.endpoint === codexEndpoint && service.id === turn.serviceId;
   const retry =
     !turn.appendTo &&
     current.turns.at(-1) === turn &&
     service &&
+    !issue &&
+    (code !== 'invalidModelSettings' || !!turn.rejectedModel) &&
     turn.recipientId === service.recipientId &&
     turn.serviceId === service.id &&
     current.draft === turn.question.text;
   const settingsIssue = [
+    'assistantSignedOut',
+    'assistantUnsupported',
     'unauthorized',
     'permissionDenied',
     'unconfigured',
@@ -62,6 +74,11 @@ function Failure({ turn, view }: { turn: Turn; view: View }) {
       <Icon name="warning" />
       <span>{Object.hasOwn(problems, code) ? problems[code] : '未能完成回答，原问题已保留。'}</span>
       {settingsIssue && <Button onClick={() => host.openSettings('services')}>查看设置</Button>}
+      {local && !issue && current.turns.at(-1) === turn && (
+        <Button disabled={status === 'checking'} onClick={() => void check()}>
+          重新检测
+        </Button>
+      )}
       {code === 'index' && <Button onClick={() => host.openSettings('usage')}>检查索引</Button>}
       {code === 'staleNote' && (
         <Button
@@ -75,7 +92,7 @@ function Failure({ turn, view }: { turn: Turn; view: View }) {
         </Button>
       )}
       {retry && !settingsIssue && (
-        <Button onClick={() => void session.send(id, undefined, turn.question.text)}>重试</Button>
+        <Button onClick={() => void session.retry(id, turn)}>重试</Button>
       )}
     </div>
   );
@@ -310,6 +327,8 @@ export const Transcript = memo(Timeline, ({ view: a }, { view: b }) => {
     a.state.settings === b.state.settings &&
     a.state.others === b.state.others &&
     prev.scope === next.scope &&
+    prev.selection === next.selection &&
+    prev.modelOverride === next.modelOverride &&
     prev.turns === next.turns &&
     (prev.turns.at(-1)?.state !== 'interrupted' || prev.draft === next.draft)
   );

@@ -1,5 +1,14 @@
 import type { ReactNode } from 'react';
-import type { AssistantApi, HistoryMessage, MemoryRef, NoteRef, Scope } from '../assistant';
+import type {
+  AssistantApi,
+  HistoryMessage,
+  ModelChoice,
+  MemoryRef,
+  NoteRef,
+  Scope,
+  ServiceIdentity,
+} from '../assistant';
+import type { ModelOverride } from '../assistant/choice';
 import type { Catalog, DesktopApi, NoteInfo, NoteSnapshot, VaultInfo } from '../bridge';
 import type { SelectedMemory } from '../organize';
 
@@ -43,6 +52,7 @@ export interface Turn {
   serviceName: string;
   state: 'running' | 'complete' | 'interrupted';
   error?: string;
+  rejectedModel?: ModelChoice;
   used: Source[];
   local: Source[];
   memories: MemoryRef[];
@@ -52,7 +62,9 @@ export interface Turn {
 }
 export interface Thread {
   schema: 1;
-  scope: Scope;
+  scope: Omit<Scope, 'selectedServiceId'>;
+  selection?: ServiceIdentity;
+  modelOverride?: ModelOverride;
   noteVersion: string | null;
   draft: string;
   cursor: Cursor;

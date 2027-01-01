@@ -3,7 +3,7 @@ import { act, StrictMode, useImperativeHandle, type Ref } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
-import type { AssistantApi, Service, Settings, Usage } from './assistant';
+import type { AssistantApi, LocalAgent, Service, Settings, Usage } from './assistant';
 import type { DesktopApi, NoteInfo, SearchHit } from './bridge';
 import type { ConversationProps } from './conversation';
 import type { WorkbenchHandle, WorkbenchProps } from './workbench';
@@ -119,6 +119,14 @@ const settings: Settings = {
   defaultServiceId: null,
   bindings: [],
 };
+const codex: LocalAgent = {
+  id: 'codex',
+  name: 'Codex',
+  status: 'ready',
+  account: '测试账号',
+  models: ['m1', 'm2'],
+  defaultModel: 'm1',
+};
 
 test('the initial frame waits for native storage without showing sample documents', () => {
   const html = renderToStaticMarkup(<App />);
@@ -191,6 +199,15 @@ describe('desktop window interactions', () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, value);
       field.dispatchEvent(new Event('input', { bubbles: true }));
     });
+  async function choose(label: string, value: string) {
+    const field = [...element.querySelectorAll('label')]
+      .find((el) => el.textContent?.startsWith(label))!
+      .querySelector('select')!;
+    await act(async () => {
+      field.value = value;
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+  }
   const advance = async () =>
     act(async () => {
       await vi.advanceTimersByTimeAsync(250);
@@ -236,6 +253,7 @@ describe('desktop window interactions', () => {
       backupState: vi.fn().mockResolvedValue(false),
     });
     Object.assign(mocks.assistant, {
+      discover: vi.fn().mockResolvedValue([]),
       settings: vi.fn().mockResolvedValue(settings),
       saveService: vi.fn().mockResolvedValue(service),
       removeService: vi.fn().mockResolvedValue(undefined),
@@ -354,13 +372,17 @@ describe('desktop window interactions', () => {
     expect(get('[role=dialog]')).toBeNull();
     await key(',', { ctrlKey: true });
     await loaded();
-    const trigger = get('[aria-label="搜索所有知识库"]');
+    await click('本地知识库');
+    const trigger = button('新建知识库');
     trigger.focus();
     await click(trigger);
-    expect(document.activeElement).toBe(get('[aria-label="全文搜索"]'));
+    const name = get('input[name=name]');
+    expect(document.activeElement).toBe(name);
     expect(trigger.closest('[inert]')).not.toBeNull();
+    await key('k', { ctrlKey: true });
+    await key('n', { metaKey: true });
     await key('Escape', { isComposing: true });
-    expect(get('[aria-label="全文搜索"]')).not.toBeNull();
+    expect(document.activeElement).toBe(name);
     await key('Escape');
     await advance();
     expect(document.activeElement).toBe(trigger);
@@ -368,6 +390,317 @@ describe('desktop window interactions', () => {
     await key('Escape');
     expect(get('[role=dialog]')).toBeNull();
   });
+  test('settings owns its shortcuts and returns to the unchanged schedule and chat', async () => {
+    await mount();
+    const draft = get<HTMLTextAreaElement>('[aria-label=草稿]');
+    draft.value = '保留草稿';
+    const nonce = get('[data-chat]').dataset.nonce;
+    await click('日程摘要');
+    const trigger = button('日程返回');
+    trigger.focus();
+    await key(',', { metaKey: true });
+    await loaded();
+    const panel = get('[role=dialog][aria-label=设置]');
+    expect(panel.querySelectorAll('input[type=search]')).toHaveLength(1);
+    expect(panel.querySelector('header nav')).toBeNull();
+    expect(
+      Array.from(panel.querySelectorAll('header button'), (b) => b.getAttribute('aria-label')),
+    ).toEqual(['关闭设置']);
+    await click('快捷键');
+    await key(',', { ctrlKey: true });
+    await key('n', { metaKey: true });
+    expect(panel.querySelector('h1')?.textContent).toBe('快捷键');
+    await key('k', { ctrlKey: true, repeat: true });
+    expect(document.activeElement).not.toBe(get('[aria-label=搜索设置]'));
+    await key('k', { metaKey: true });
+    expect(document.activeElement).toBe(get('[aria-label=搜索设置]'));
+    expect(get('[aria-label=全文搜索]')).toBeNull();
+    await click(get('[aria-label=关闭设置]'));
+    await advance();
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.closest('[inert],[hidden]')).toBeNull();
+    await click(trigger);
+    expect(get('[data-chat]').dataset.nonce).toBe(nonce);
+    expect(draft.value).toBe('保留草稿');
+    await key('k', { ctrlKey: true });
+    expect(document.activeElement).toBe(get('[aria-label=全文搜索]'));
+    await key('Escape');
+    expect(get('[role=dialog]')).toBeNull();
+  });
+  test('filters only static settings, honors IME and jumps on explicit keyboard or pointer selection', async () => {
+    await mount();
+    await click('偏好');
+    await loaded();
+    const selector = '[aria-label=搜索设置]';
+    const search = get<HTMLInputElement>(selector);
+    const current = () => get('[data-settings] h1').textContent;
+    const result = () =>
+      document.getElementById(search.getAttribute('aria-activedescendant')!)?.textContent;
+    await key('k', { ctrlKey: true });
+    expect(document.activeElement).toBe(search);
+    for (const text of [note.path, a.name, service.name, service.account, service.endpoint]) {
+      await input(selector, text);
+      expect(get('[data-settings] header [role=status]').textContent).toBe('未找到相关设置');
+      await key('Enter');
+      expect(current()).toBe('通用');
+    }
+    await click(get('[aria-label=清除搜索]'));
+    expect(search.value).toBe('');
+    expect(document.activeElement).toBe(search);
+    await act(async () => {
+      search.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+    });
+    await input(selector, '推强');
+    await key('ArrowDown');
+    await key('Enter');
+    await key('Escape');
+    expect(search.value).toBe('推强');
+    expect(current()).toBe('通用');
+    await act(async () => {
+      search.dispatchEvent(new CompositionEvent('compositionend', { bubbles: true }));
+    });
+    expect(result()).toBe('模型服务 › 推理强度');
+    await key('Enter', { isComposing: true });
+    await key('Escape', { keyCode: 229 });
+    expect(search.value).toBe('推强');
+    await key('Escape');
+    expect(search.value).toBe('');
+    await input(selector, 'AI');
+    expect(result()).toBe('AI 读取范围');
+    await key('ArrowDown');
+    expect(result()).toBe('模型服务');
+    await key('ArrowUp');
+    expect(result()).toBe('AI 读取范围');
+    await key('Enter');
+    expect(current()).toBe('AI 读取范围');
+    expect(document.activeElement).toBe(get('[data-settings] h1'));
+    await key('k', { ctrlKey: true });
+    await input(selector, 'ＣＤＸ');
+    expect(result()).toBe('模型服务 › Codex');
+    await click(get('[role=listbox] [role=option]'));
+    expect(document.activeElement).toBe(get('[data-provider=codex]'));
+    await key('k', { metaKey: true });
+    await input(selector, '自定义 api');
+    expect(result()).toBe('模型服务 › 自定义 API');
+    await key('Enter');
+    expect(document.activeElement).toBe(get('[data-provider=api]'));
+    expect(mocks.api.search).not.toHaveBeenCalled();
+    expect(mocks.assistant.discover).toHaveBeenCalledOnce();
+    expect(mocks.assistant.test).not.toHaveBeenCalled();
+  });
+  test('keeps the directory filter local, reveals search targets and protects a filtered draft', async () => {
+    await mount();
+    await click('偏好');
+    await loaded();
+    await click('模型服务');
+    const search = '[aria-label=搜索所有提供商和账户]';
+    const global = '[aria-label=搜索设置]';
+    const refresh = '[aria-label=刷新提供商状态]';
+    const field = get<HTMLInputElement>(search);
+    field.focus();
+    await input(search, service.name);
+    expect(get<HTMLInputElement>(global).value).toBe('');
+    expect(get('[data-provider=codex]')).toBeNull();
+    expect(get('form[data-settings-draft]')).toBeNull();
+    await key('Escape', { isComposing: true });
+    await key('Enter', { keyCode: 229 });
+    expect(field.value).toBe(service.name);
+    expect(get('[data-provider=api]').getAttribute('aria-expanded')).toBe('false');
+    await key('Escape');
+    expect(field.value).toBe('');
+    expect(document.activeElement).toBe(field);
+    await input(search, service.account);
+    for (const [label, id] of [
+      ['GitHub Copilot', 'copilot'],
+      ['OpenCode Go', 'go'],
+      ['OpenCode', 'api'],
+      ['Ｃｌａｕｄｅ', 'claude'],
+      ['DeepSeek API', 'deepseek'],
+      ['GLM Coding Plan', 'glm'],
+    ]) {
+      await key('k', { metaKey: true });
+      await input(global, label);
+      await key('Enter');
+      expect(document.activeElement).toBe(get('[data-provider=' + id + ']'));
+      expect(document.activeElement?.getAttribute('aria-expanded')).toBe('true');
+      expect(field.value).toBe('');
+    }
+    field.focus();
+    await input(search, service.account);
+    await key('Enter');
+    expect(document.activeElement).toBe(get('section[aria-label="虚构服务"]'));
+    await click('编辑');
+    await input('input[name=model]', '未保存模型');
+    const form = get('form[data-settings-draft]');
+    for (const selector of [
+      search,
+      refresh,
+      '[data-provider=api]',
+      '[aria-label="添加自定义 API"]',
+    ]) {
+      expect(get<HTMLButtonElement>(selector).disabled).toBe(true);
+      await click(get(selector));
+    }
+    await key('k', { metaKey: true });
+    await input(global, 'Codex');
+    await key('Enter');
+    expect(get('form[data-settings-draft]')).toBe(form);
+    expect(form.contains(document.activeElement)).toBe(true);
+    expect(get<HTMLInputElement>('input[name=model]').value).toBe('未保存模型');
+    expect(mocks.assistant.discover).toHaveBeenCalledOnce();
+    expect(mocks.assistant.saveService).not.toHaveBeenCalled();
+    expect(mocks.api.search).not.toHaveBeenCalled();
+    await click('取消');
+    await click('快捷键');
+    expect(get('[data-settings]').dataset.settings).toBe('shortcuts');
+  });
+  test('unavailable maintenance sections never appear in settings navigation or search', async () => {
+    await act(async () => root.render(<App tools={{}} />));
+    await click('偏好');
+    await loaded();
+    const categories = get<HTMLSelectElement>('[aria-label=设置分类]');
+    expect(categories.options).toHaveLength(7);
+    expect(get('[aria-label=设置导航]').textContent).not.toMatch(/导入|清理/);
+    await key('k', { ctrlKey: true });
+    for (const term of ['Obsidian', '清理', '回收站']) {
+      await input('[aria-label=搜索设置]', term);
+      expect(get('[data-settings] header [role=status]').textContent).toBe('未找到相关设置');
+    }
+    await key('Escape');
+    await key('Escape');
+    expect(get('[role=dialog]')).toBeNull();
+  });
+  test('searching within an editor preserves the form, including an explicit jump to effort', async () => {
+    vi.mocked(mocks.assistant.discover!).mockResolvedValue([
+      { ...codex, reasoningEfforts: { m1: ['low', 'high'] } },
+    ]);
+    await mount();
+    await click('偏好');
+    await loaded();
+    await click('模型服务');
+    await click(get('button[aria-label="启用 Codex"]'));
+    const name = get<HTMLInputElement>('form input[name=name]');
+    name.focus();
+    await input('form input[name=name]', '暂存名字');
+    await key('k', { ctrlKey: true });
+    await input('[aria-label=搜索设置]', '暂存名字');
+    expect(get('[role=listbox]')).toBeNull();
+    await key('Escape');
+    await key('Escape');
+    expect(document.activeElement).toBe(name);
+    await key('k', { metaKey: true });
+    await input('[aria-label=搜索设置]', '强度');
+    await key('Enter');
+    expect(document.activeElement).toBe(get('select[name=effort]'));
+    await click('模型服务');
+    expect(get('form input[name=name]')).toBe(name);
+    expect(name.value).toBe('暂存名字');
+    expect(get('[role=dialog][aria-label=放弃未保存的更改]')).toBeNull();
+    await click('取消');
+    await click('快捷键');
+    expect(get('[data-settings]').dataset.settings).toBe('shortcuts');
+    expect(mocks.assistant.saveService).not.toHaveBeenCalled();
+  });
+  test('a changed service requires an explicit discard to navigate or close, even from search', async () => {
+    await mount();
+    await click('偏好');
+    await loaded();
+    await click('模型服务');
+    await click(get('[data-provider=api]'));
+    await click('编辑');
+    const field = get<HTMLInputElement>('input[name=model]');
+    await input('input[name=model]', 'unfinished');
+    await key('k', { ctrlKey: true });
+    await input('[aria-label=搜索设置]', '备份');
+    await key('Enter');
+    expect(document.activeElement).toBe(button('继续编辑'));
+    expect(field.closest('[inert]')).not.toBeNull();
+    await key('k', { metaKey: true });
+    expect(document.activeElement).toBe(button('继续编辑'));
+    await key('Escape');
+    await advance();
+    expect(get('input[name=model]')).toBe(field);
+    expect(field.value).toBe('unfinished');
+    expect(field.form?.contains(document.activeElement)).toBe(true);
+    await click(get('[aria-label=关闭设置]'));
+    await click('继续编辑');
+    expect(field.closest('[inert]')).toBeNull();
+    const mobile = get<HTMLSelectElement>('[aria-label=设置分类]');
+    await act(async () => {
+      mobile.value = 'scope';
+      mobile.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    await click('放弃更改');
+    expect(get('[data-settings]').dataset.settings).toBe('scope');
+    expect(mocks.assistant.saveService).not.toHaveBeenCalled();
+    await click('模型服务');
+    await click(get('button[aria-label="添加自定义 API"]'));
+    await click('备份与恢复');
+    expect(get('[data-settings]').dataset.settings).toBe('backup');
+  });
+  test.each(['saveService', 'removeService', 'test', 'setRouting'] as const)(
+    'keeps settings mounted through a pending %s and unlocks after failure',
+    async (method) => {
+      let finish!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      vi.mocked(mocks.assistant[method]).mockImplementationOnce(async () => {
+        await pending;
+        throw { code: 'offline' };
+      });
+      await mount();
+      await click('偏好');
+      await loaded();
+      await click('模型服务');
+      if (method !== 'setRouting') await click(get('[data-provider=api]'));
+      if (method === 'saveService') {
+        await click('编辑');
+        await click('保存服务');
+      } else if (method === 'removeService') {
+        await click('删除');
+        await key('Escape');
+        expect(get('[data-settings]')).not.toBeNull();
+        await click('删除');
+        await click('确认删除');
+      } else if (method === 'setRouting') {
+        const select = get<HTMLSelectElement>('[aria-label=全局默认的模型服务]');
+        await act(async () => {
+          select.value = service.id;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await click('保存选择');
+      } else {
+        await click('测试连接');
+        expect(button('取消测试').disabled).toBe(false);
+      }
+      expect(mocks.assistant[method]).toHaveBeenCalledOnce();
+      const close = get<HTMLButtonElement>('[aria-label=关闭设置]');
+      const search = get<HTMLInputElement>('[aria-label=搜索设置]');
+      const category = get<HTMLSelectElement>('[aria-label=设置分类]');
+      expect([close.disabled, search.disabled, category.disabled]).toEqual([true, true, true]);
+      expect(get<HTMLInputElement>('[aria-label=搜索所有提供商和账户]').disabled).toBe(true);
+      expect(get<HTMLButtonElement>('[aria-label=刷新提供商状态]').disabled).toBe(true);
+      expect(get<HTMLButtonElement>('[data-provider=api]').disabled).toBe(true);
+      const heading = get('[data-settings] h1');
+      heading.focus();
+      await key('k', { metaKey: true });
+      await key(',', { ctrlKey: true });
+      await key('n', { metaKey: true });
+      expect(document.activeElement).toBe(heading);
+      await key('Escape');
+      await click(get('[role=dialog][aria-label=设置]').parentElement!);
+      await click(close);
+      await click(get('[aria-label=快捷键]'));
+      expect(get('[data-settings]').dataset.settings).toBe('services');
+      await act(async () => finish());
+      expect([close.disabled, search.disabled, category.disabled]).toEqual([false, false, false]);
+      await key('k', { ctrlKey: true });
+      expect(document.activeElement).toBe(search);
+      await click('快捷键');
+      expect(get('[data-settings]').dataset.settings).toBe('shortcuts');
+    },
+  );
   test('debounces queries, aborts stale requests and checks the version before opening', async () => {
     let late!: (value: SearchHit[]) => void;
     const search = vi.mocked(mocks.api.search);
@@ -464,10 +797,173 @@ describe('desktop window interactions', () => {
     expect(get('[data-notes]')).toBeNull();
     expect(get('[data-chat]').dataset.active).toBe('true');
   });
+  test('checks assistants only on demand, enables only a detected account and never tests on save', async () => {
+    const discover = vi.mocked(mocks.assistant.discover!);
+    discover
+      .mockResolvedValueOnce([
+        { ...codex, status: 'signedOut', account: '' },
+        { ...codex, name: '其他助手', id: 'other', status: 'unsupported' },
+      ])
+      .mockResolvedValue([codex]);
+    await mount();
+    await click('偏好');
+    await loaded();
+    expect(discover).not.toHaveBeenCalled();
+    await click('模型服务');
+    expect(get('[data-provider=codex]').textContent).toContain('未登录');
+    await click(get('[data-provider=codex]'));
+    expect(element.textContent).toContain('并非本地离线推理');
+    expect(element.textContent).toContain('尚未登录');
+    expect(element.textContent).toContain('其他助手，当前版本暂不支持');
+    expect(get<HTMLButtonElement>('button[aria-label="启用 Codex"]').disabled).toBe(true);
+    await click(get('[aria-label=刷新提供商状态]'));
+    await click(get('button[aria-label="启用 Codex"]'));
+    expect(get('input[type=password]')).toBeNull();
+    expect(element.textContent).toContain('助手默认');
+    await choose('可用模型', '');
+    await input('input[name=model]', '../other');
+    await click('保存服务');
+    expect(mocks.assistant.saveService).not.toHaveBeenCalled();
+    await input('input[name=model]', 'm3');
+    await click('保存服务');
+    expect(mocks.assistant.saveService).toHaveBeenCalledExactlyOnceWith({
+      name: 'Codex',
+      account: codex.account,
+      model: 'm3',
+      endpoint: 'assistant://codex',
+      stream: false,
+      price: null,
+      apiKey: null,
+      id: null,
+      recipientId: null,
+    });
+    expect(mocks.assistant.test).not.toHaveBeenCalled();
+    expect(mocks.assistant.setRouting).not.toHaveBeenCalled();
+  });
+  test('checks Codex on every settings entry and manual refresh, describing the supported CLI on incompatibility', async () => {
+    const discover = vi.mocked(mocks.assistant.discover!).mockResolvedValue([codex]);
+    const local = {
+      ...service,
+      endpoint: 'assistant://codex',
+      account: codex.account,
+      stream: false,
+    };
+    vi.mocked(mocks.assistant.settings).mockResolvedValue({ ...settings, services: [local] });
+    await mount();
+    await click('偏好');
+    await loaded();
+    await click('模型服务');
+    expect(discover).toHaveBeenCalledOnce();
+    await click(get('[aria-label=刷新提供商状态]'));
+    expect(discover).toHaveBeenCalledTimes(2);
+    await click('AI 读取范围');
+    discover.mockResolvedValueOnce([{ ...codex, status: 'unsupported', account: '' }]);
+    await click('模型服务');
+    expect(discover).toHaveBeenCalledTimes(3);
+    await click(get('[data-provider=codex]'));
+    expect(element.textContent).toContain('此 Mac 体验版支持 Codex CLI 0.179.0 的 ChatGPT 登录');
+    expect(element.textContent).not.toMatch(/请更新|请升级|已登录/);
+    expect(button('测试连接').disabled).toBe(true);
+    expect(mocks.assistant.test).not.toHaveBeenCalled();
+  });
+  test('only manually tests a matching Codex account, requiring renewed confirmation after an account change', async () => {
+    const discover = vi.mocked(mocks.assistant.discover!).mockResolvedValue([codex]);
+    const local = {
+      ...service,
+      name: 'Codex',
+      endpoint: 'assistant://codex',
+      account: codex.account,
+      model: 'default',
+      stream: false,
+    };
+    vi.mocked(mocks.assistant.settings).mockResolvedValue({ ...settings, services: [local] });
+    vi.mocked(mocks.assistant.test).mockRejectedValueOnce({
+      code: 'assistantSignedOut',
+      message: 'private',
+    });
+    await mount();
+    await click('偏好');
+    await click('模型服务');
+    await click(get('[data-provider=codex]'));
+    await click('测试连接');
+    expect(mocks.assistant.test).toHaveBeenCalledWith(
+      expect.any(String),
+      local.id,
+      local.recipientId,
+    );
+    expect(element.textContent).toContain('Codex 未登录');
+    expect(element.textContent).not.toContain('private');
+    discover.mockResolvedValue([{ ...codex, account: '另一账号' }]);
+    await click(get('[aria-label=刷新提供商状态]'));
+    expect(button('测试连接').disabled).toBe(true);
+    await click('重新确认账号');
+    expect(element.textContent).toContain('保存新账号后需要重新授权');
+    await click('保存服务');
+    expect(mocks.assistant.saveService).toHaveBeenCalledExactlyOnceWith({
+      ...local,
+      account: '另一账号',
+      apiKey: null,
+    });
+    expect(mocks.assistant.setRouting).not.toHaveBeenCalled();
+    expect(mocks.assistant.test).toHaveBeenCalledOnce();
+  });
+  test('expands an editable OpenCode preset before saving and drops a key whenever its destination changes', async () => {
+    await mount();
+    await click('偏好');
+    await click('模型服务');
+    await click(get('button[aria-label="添加自定义 API"]'));
+    await choose('服务预设', 'OpenCode');
+    const url = get<HTMLInputElement>('input[type=url]');
+    const password = get<HTMLInputElement>('input[type=password]');
+    const marker = crypto.randomUUID();
+    expect(url.value).toBe('https://opencode.ai/inference/openai/v1');
+    await input('input[name=model]', 'my-model');
+    await input('input[type=password]', marker);
+    await choose('地址类型', 'full');
+    expect(password.value).toBe('');
+    expect(url.value).toBe('https://opencode.ai/inference/openai/v1/chat/completions');
+    await input('input[type=url]', 'assistant://codex');
+    await input('input[name=account]', '我的组织');
+    await input('input[type=password]', marker);
+    await click('保存服务');
+    expect(mocks.assistant.saveService).not.toHaveBeenCalled();
+    await choose('地址类型', 'base');
+    await input('input[type=url]', 'https://proxy.invalid/compat/v1/');
+    expect(password.value).toBe('');
+    expect(element.textContent).toContain('https://proxy.invalid/compat/v1/chat/completions');
+    await input('input[type=password]', marker);
+    await click('保存服务');
+    expect(mocks.assistant.saveService).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        name: 'OpenCode',
+        model: 'my-model',
+        account: '我的组织',
+        endpoint: 'https://proxy.invalid/compat/v1/chat/completions',
+        apiKey: marker,
+      }),
+    );
+    expect(element.innerHTML).not.toContain(marker);
+    expect(mocks.assistant.test).not.toHaveBeenCalled();
+  });
+  test('retains a saved key when only the model changed', async () => {
+    await mount();
+    await click('偏好');
+    await click('模型服务');
+    await click(get('[data-provider=api]'));
+    await click('编辑');
+    await input('input[name=model]', 'new-model');
+    await click('保存服务');
+    expect(mocks.assistant.saveService).toHaveBeenCalledExactlyOnceWith({
+      ...service,
+      model: 'new-model',
+      apiKey: null,
+    });
+  });
   test('requires a new key for a changed receiver, clears it on failure and never renders returned error text', async () => {
     await mount();
     await click('偏好');
     await click('模型服务');
+    await click(get('[data-provider=api]'));
     await click('编辑');
     const password = get<HTMLInputElement>('input[type=password]');
     expect(password.value).toBe('');
@@ -499,6 +995,7 @@ describe('desktop window interactions', () => {
     await mount();
     await click('偏好');
     await click('模型服务');
+    await click(get('[data-provider=api]'));
     await click('测试连接');
     expect(send).toHaveBeenCalledWith(expect.any(String), 'service', 'recipient');
     await click('取消测试');
@@ -512,6 +1009,7 @@ describe('desktop window interactions', () => {
     await click('偏好');
     await loaded();
     await click('模型服务');
+    await click(get('[data-provider=api]'));
     await click('删除');
     vi.mocked(mocks.assistant.removeService).mockRejectedValueOnce({ code: 'credentialStore' });
     vi.mocked(mocks.assistant.settings).mockResolvedValue({
@@ -521,7 +1019,9 @@ describe('desktop window interactions', () => {
     });
     await click('确认删除');
     expect(element.textContent).toContain('系统凭据库');
-    expect(element.textContent).toContain('尚未配置模型');
+    expect(get('[data-provider=api]').textContent).not.toContain('已配置');
+    expect(get('[aria-label="管理 更多提供商"]')).toBeNull();
+    await click(get('[data-provider=api]'));
     expect(element.textContent).not.toContain(service.name);
     expect(
       Array.from(element.querySelectorAll('button'), (item) => item.textContent),

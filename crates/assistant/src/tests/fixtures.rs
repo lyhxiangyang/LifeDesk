@@ -289,6 +289,7 @@ pub fn form(endpoint: &str) -> SaveService {
         endpoint: endpoint.into(),
         account: "team".into(),
         model: "sample".into(),
+        effort: None,
         stream: true,
         api_key: Some(Zeroizing::new("fixture-only".to_owned())),
         price: Some(Price {
@@ -316,6 +317,7 @@ pub fn request(service: &Service, id: &str) -> AssistantRequest {
         service_id: service.id.clone(),
         recipient_id: service.recipient_id.clone(),
         purpose: Purpose::Answer,
+        model_choice: None,
         scope: Scope {
             conversation_id: "c1".into(),
             vault_ids: vec!["v1".into(), "v2".into(), "v3".into()],
@@ -326,6 +328,18 @@ pub fn request(service: &Service, id: &str) -> AssistantRequest {
         memories: vec![],
         notes: vec![],
     }
+}
+
+pub fn with_model(
+    mut request: AssistantRequest,
+    model: &str,
+    effort: Option<&str>,
+) -> AssistantRequest {
+    request.model_choice = Some(ModelChoice {
+        model: model.into(),
+        effort: effort.map(str::to_owned),
+    });
+    request
 }
 
 pub fn history(id: &str, text: &str) -> HistoryMessage {

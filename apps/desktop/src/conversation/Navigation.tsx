@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef } from 'react';
 import { useNavigation } from '../shell/Navigation';
 import type { Service } from '../assistant';
+import { assistantTag, useDiscovery } from '../assistant/discovery';
 import { serviceLabel } from '../assistant/labels';
-import { selectedIds, serviceFor } from './context';
+import { chatModel, selectedIds, serviceFor } from './context';
 import { running } from './session';
 import { history } from './presentation';
 import { fileName, titleOf, type ConversationProps, type Thread } from './types';
@@ -149,9 +150,10 @@ export function Header({
     compact,
     home,
   } = view;
-  const service = serviceFor(settings, current, host);
+  const { service, active } = chatModel(settings, current, host);
   const services = settings?.services ?? [];
-  const label = service && serviceLabel(service, services);
+  const label = active && serviceLabel(active, services);
+  useDiscovery(host.assistant);
   const labelRef = useRef<HTMLSpanElement>(null);
   const single = 'note' in host;
   useLayoutEffect(() => {
@@ -175,14 +177,15 @@ export function Header({
     return () => watcher.disconnect();
   }, [onVisibleService, host.active, compact, single, home, service, label]);
   const ids = selectedIds(current, host);
-  const serviceEntry = service && (
+  const serviceEntry = active && (
     <Button
       className={s.service}
-      title={serviceLabel(service, services, true)}
+      title={serviceLabel(active, services, true)}
       onClick={() => host.openSettings('services')}
     >
       <span ref={labelRef} className={s.ellipsis}>
         {label}
+        {assistantTag(host.assistant, active)}
       </span>
       <Icon name="down" />
     </Button>

@@ -56,6 +56,7 @@ async fn assistant_settings(window: WebviewWindow) -> Result<Settings> {
             endpoint: "https://journey-chat.invalid/v1".into(),
             account: "local".into(),
             model: "fixed".into(),
+            effort: None,
             stream: true,
             price: None,
         }],
